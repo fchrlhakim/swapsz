@@ -268,7 +268,7 @@ def test_antigravity_email_hint_and_app_warning(
 
     for name in accounts._ANTIGRAVITY_OVERRIDE_ENV:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(accounts, "_antigravity_running", lambda: True)
+    monkeypatch.setattr(accounts, "antigravity_running", lambda: True)
     warnings = accounts.activation_warnings("antigravity")
     assert warnings and "Antigravity.app" in warnings[0]
 
@@ -288,3 +288,76 @@ def test_antigravity_capture_records_app_email(
 
     record = capture_account("antigravity", "work")
     assert record.email == "me@example.com"
+
+
+def test_antigravity_app_config() -> None:
+    app = _provider(
+        target="antigravity-app",
+        wire_protocol="openai",
+        gateway_headers="X-Team: dev",
+        permission_mode="",
+    )
+    assert app.target == "antigravity-app"
+    assert app.wire_protocol == "openai"
+    assert app.gateway_headers == "X-Team: dev"
+    with pytest.raises(ConfigError, match="Wire protocol"):
+        _provider(target="antigravity-app", wire_protocol="grpc")
+    with pytest.raises(ConfigError, match="no launch permission mode"):
+        _provider(target="antigravity-app", permission_mode="auto")
+
+
+def test_antigravity_app_launch_uses_gateway_env(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_app = env["tmp"] / "Antigravity"
+    fake_app.write_text("#!/bin/sh\nexit 0\n")
+    fake_app.chmod(0o755)
+    monkeypatch.setenv("SZSWAP_ANTIGRAVITY_APP", str(fake_app))
+    monkeypatch.setattr(engine, "antigravity_running", lambda: False)
+
+    provider = _provider(
+        target="antigravity-app",
+        wire_protocol="openai",
+        gateway_headers="X-Team: dev",
+        cached_models=["relay/neon", "relay/carbon"],
+        model_overrides={"tier-pro": "relay/pro"},
+        permission_mode="",
+    )
+    spec = engine.build_antigravity_app_launch_spec(provider, cwd=env["tmp"])
+
+    assert spec.command == [str(fake_app)]
+    assert spec.env["AGY_LLM_GATEWAY_URL"] == "https://gemini.example.com"
+    assert spec.env["AGY_LLM_GATEWAY_API_KEY"] == TOKEN
+    assert spec.env["AGY_LLM_GATEWAY_WIRE_PROTOCOL"] == "openai"
+    assert spec.env["AGY_LLM_GATEWAY_HEADERS"] == "X-Team: dev"
+    models = spec.env["AGY_LLM_GATEWAY_MODELS"].split(",")
+    assert models[0] == "gemini-4-hydrogen-high"
+    assert set(models) == {"gemini-4-hydrogen-high", "relay/neon", "relay/carbon", "relay/pro"}
+    assert "GEMINI_API_KEY" not in spec.env
+    assert "GOOGLE_GEMINI_BASE_URL" not in spec.env
+
+
+def test_antigravity_app_refuses_while_running(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(engine, "antigravity_running", lambda: True)
+    with pytest.raises(EngineError, match="already running"):
+        engine.build_antigravity_app_launch_spec(
+            _provider(target="antigravity-app", permission_mode=""),
+            cwd=env["tmp"],
+        )
+
+
+def test_cli_run_dispatches_to_antigravity_app(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save_config(AppConfig(providers={"app": _provider(id="app", target="antigravity-app", permission_mode="")}))
+    seen: dict[str, object] = {}
+
+    def fake_run(provider, cwd=None, app_args=None):  # type: ignore[no-untyped-def]
+        seen.update(provider=provider.id, cwd=cwd, args=app_args)
+        return 0
+
+    monkeypatch.setattr(cli, "run_antigravity_app", fake_run)
+    assert cli.main(["run", "app", "--dir", str(env["tmp"])]) == 0
+    assert seen == {"provider": "app", "cwd": env["tmp"], "args": []}

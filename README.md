@@ -2,9 +2,10 @@
 
 Two switchers in one CLI/TUI:
 
-- **Providers** — point a CLI at an API gateway: Anthropic-compatible routers
-  for Claude Code, Responses-API routers for Codex, Gemini-native gateways for
-  Antigravity. Model mapping and permission modes per CLI; isolated launches.
+- **Providers** — point a CLI or the Antigravity desktop app at an API gateway:
+  Anthropic-compatible routers for Claude Code, Responses-API routers for Codex,
+  Gemini-native / enterprise gateways for Antigravity CLI and Antigravity.app.
+  Model mapping and permission modes per target; isolated launches.
 - **Accounts (Claude Code, Codex & Antigravity)** — save several subscription
   logins and switch between them without logging out.
 - **Codex sessions inside Accounts** — with the Codex target selected, the
@@ -16,6 +17,7 @@ Two switchers in one CLI/TUI:
 | Gateway/base URL + model mapping + permission mode | Claude Code | [Claude Code providers](#providers-claude-code) |
 | Responses-API gateway + model, isolated launch | Codex | [Codex providers](#codex-providers-launch-only) |
 | Gemini-native gateway + model, isolated launch | Antigravity (`agy`) | [Antigravity providers](#antigravity-providers-launch-only) |
+| Enterprise-gateway env, desktop app launch | Antigravity.app | [Antigravity App providers](#antigravity-app-providers-launch-only) |
 | Swap personal / work / workspace logins | Claude Code, Codex, Antigravity | [Accounts](#accounts-claude-code-codex--antigravity) |
 
 Everything is available from a [Textual](https://textual.textualize.io/) TUI or
@@ -76,7 +78,9 @@ plain CLI; nothing requires hand-editing `~/.claude/settings.json` or
 - The CLIs you use:
   - `claude` on `PATH` for Claude Code providers and accounts;
   - `codex` on `PATH` for Codex providers and accounts;
-  - `agy` (Antigravity CLI) on `PATH` for Antigravity providers and accounts.
+  - `agy` (Antigravity CLI) on `PATH` for Antigravity CLI providers and accounts;
+  - Antigravity.app installed for app-provider launches (macOS path, or set
+    `SZSWAP_ANTIGRAVITY_APP`).
 
 ## Installation
 
@@ -322,9 +326,38 @@ What a launch does:
 - runs `agy` in your working directory; permission modes map to
   `--mode accept-edits|auto|plan` or `--dangerously-skip-permissions`.
 
-Custom gateways are **CLI-only**: Antigravity.app (2.40) accepts a Bring-Your-Own
-Gemini API key but has no custom base URL, and the IDE extension cannot use API
-keys at all. `szswap use` refuses Antigravity providers (launch-only).
+For the desktop app, use **Target: Antigravity App** (next section), which drives
+the app's `AGY_LLM_GATEWAY_*` enterprise-gateway mode. Its own BYOK Gemini API
+key setting has no custom base URL, and the IDE extension cannot use API keys.
+`szswap use` refuses Antigravity providers (launch-only).
+
+## Antigravity App providers (launch-only)
+
+The desktop app reads the same enterprise-gateway settings from environment
+variables. szswap launches the app binary (`Contents/MacOS/Antigravity`) with
+them, so **no file is touched**: not `~/.antigravity/settings.json`, not
+`admin_settings.json`.
+
+| Variable | Filled from the provider |
+| --- | --- |
+| `AGY_LLM_GATEWAY_URL` | Base URL (gateway origin) |
+| `AGY_LLM_GATEWAY_API_KEY` | the key, injected through the environment |
+| `AGY_LLM_GATEWAY_WIRE_PROTOCOL` | `genai` (default) or `openai` |
+| `AGY_LLM_GATEWAY_MODELS` | default model + fetched/mapped models |
+| `AGY_LLM_GATEWAY_HEADERS` | optional custom headers |
+
+1. Providers → **+ Add Provider** → **Target: Antigravity App**
+2. Gateway origin, paste the key, **Fetch Models**
+3. Set the **Default App Model**, **Wire Protocol**, optional headers
+4. **▶ Launch** or `szswap run app`
+
+**Quit Antigravity.app completely first.** A running Electron instance ignores
+the environment and hands off to itself, so the launch is refused while the app
+or its language server is running. Gateway mode and a Google-account sign-in
+cannot be used together; while the gateway env is present, the app does not
+prompt for an account.
+
+Account switching still uses the shared Keychain item described below.
 
 ## Accounts (Claude Code, Codex & Antigravity)
 
@@ -613,7 +646,9 @@ cached_models = []
 | Antigravity account switch has no effect | `GEMINI_API_KEY` is exported, so `agy` runs in API-key mode; unset it and restart `agy` |
 | Antigravity account switching errors on Linux/Windows | Only macOS Keychain is supported for now |
 | Antigravity.app still shows the old account after `use` | Quit the app (Cmd-Q), make sure no `agy`/language-server process is left, then reopen |
-| Antigravity.app cannot use the gateway provider | The desktop app has no custom base URL; gateway providers are CLI (`agy`) only |
+| Antigravity.app cannot use the gateway provider | Add a provider with **Target: Antigravity App**; it launches the app with `AGY_LLM_GATEWAY_*` env |
+| `szswap run app` refuses to launch | Antigravity.app or its language server is still running; quit it (Cmd-Q) first |
+| Gateway returns 404 for app/CLI models | Model IDs must match what the gateway serves, and the wire protocol must match (`genai` = `/v1beta`, `openai` = `/v1/chat/completions`; JetBrains/Zed ACP only supports `genai`) |
 | `szswap` opens the provider dashboard instead of the menu | You used `szswap ui --mode providers`; bare `szswap` shows the menu |
 
 ## Updating
@@ -643,7 +678,8 @@ rm -rf ~/.szswap/venv && szswap --version
 - Login snapshots live in `~/.szswap/accounts/` with mode `0600`. They contain the same access/refresh tokens as the live login, so treat that directory like a password store.
 - **Mode A (`szswap run`)** injects the token through the process environment only; it is never written into the profile's `settings.json`.
 - **Codex providers** are launch-only: the generated profile config contains the `env_key` *name*, never the key, and the real `~/.codex/config.toml` / `auth.json` are not modified.
-- **Antigravity providers** pass the key through `GEMINI_API_KEY` only; the generated `--settings` file contains no secret and your real `~/.gemini` settings are untouched.
+- **Antigravity CLI providers** pass the key through `GEMINI_API_KEY` only; the generated `--settings` file contains no secret and your real `~/.gemini` settings are untouched.
+- **Antigravity App providers** inject the key only through `AGY_LLM_GATEWAY_API_KEY`; no settings file is written.
 - **Mode B (`szswap use`)** writes the resolved token into `~/.claude/settings.json` (`env.ANTHROPIC_AUTH_TOKEN` or `env.ANTHROPIC_API_KEY`) as required by Claude Code's settings file, and sets the file mode to `0600`.
 - **Account switching** writes `~/.codex/auth.json` / the Claude credential store with mode `0600`, and the macOS Keychain item the way Claude Code itself writes it (secret passed over stdin as hex, never in argv).
 - Before the first Hot-Swap, the previous `env` / `modelOverrides` / `permissions.defaultMode` values are snapshotted to `~/.szswap/state.json` (mode `0600`). `szswap use off` restores them exactly.

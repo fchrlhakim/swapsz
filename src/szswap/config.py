@@ -21,9 +21,10 @@ class ConfigError(ValueError):
 
 
 AUTH_MODES: tuple[str, ...] = ("bearer", "x-api-key")
-PROVIDER_TARGETS: tuple[str, ...] = ("claude", "codex", "antigravity")
+PROVIDER_TARGETS: tuple[str, ...] = ("claude", "codex", "antigravity", "antigravity-app")
 
 PERMISSION_MODES: tuple[str, ...] = ("default", "acceptEdits", "plan", "bypassPermissions")
+WIRE_PROTOCOLS: tuple[str, ...] = ("genai", "openai")
 CODEX_PERMISSION_MODES: tuple[str, ...] = ("read-only", "workspace-write", "danger-full-access", "ask-on-request", "ask-never", "bypass")
 _PERMISSION_MODE_ALIASES: dict[str, str] = {
     "": "",
@@ -161,6 +162,12 @@ _CODEX_PERMISSION_ALIASES: dict[str, str] = {
 def validate_permission_mode(mode: str, target: str = "claude") -> str:
     """Normalize a permission mode for the provider's target; '' means inherit."""
     key = (mode or "").strip().lower()
+    if target == "antigravity-app":
+        if key not in ("", "inherit", "none", "default"):
+            raise ConfigError(
+                "The Antigravity desktop app has no launch permission mode; use inherit."
+            )
+        return ""
     if target == "antigravity":
         if key not in _ANTIGRAVITY_PERMISSION_ALIASES:
             raise ConfigError(
@@ -195,6 +202,8 @@ class ProviderConfig:
     models_endpoint: str = "/v1/models"
     default_model: str = ""
     target: str = "claude"
+    wire_protocol: str = "genai"
+    gateway_headers: str = ""
     permission_mode: str = ""
     model_overrides: dict[str, str] = field(default_factory=dict)
     cached_models: list[str] = field(default_factory=list)
@@ -209,7 +218,11 @@ class ProviderConfig:
         self.models_endpoint = (self.models_endpoint or "").strip() or "/v1/models"
         self.default_model = (self.default_model or "").strip()
         self.target = validate_provider_target(self.target)
-        if self.target in ("codex", "antigravity") and self.auth_mode != "bearer":
+        self.wire_protocol = (self.wire_protocol or "genai").strip().lower()
+        if self.wire_protocol not in WIRE_PROTOCOLS:
+            raise ConfigError(f"Wire protocol must be one of {WIRE_PROTOCOLS}.")
+        self.gateway_headers = (self.gateway_headers or "").strip()
+        if self.target in ("codex", "antigravity", "antigravity-app") and self.auth_mode != "bearer":
             raise ConfigError(
                 f"{self.target.title()} providers must use auth_mode='bearer'."
             )
@@ -439,6 +452,8 @@ def _provider_from_dict(pid: str, raw: dict[str, Any]) -> ProviderConfig:
         models_endpoint=str(raw.get("models_endpoint") or "/v1/models"),
         default_model=str(raw.get("default_model") or ""),
         target=str(raw.get("target") or "claude"),
+        wire_protocol=str(raw.get("wire_protocol") or "genai"),
+        gateway_headers=str(raw.get("gateway_headers") or ""),
         permission_mode=str(raw.get("permission_mode") or ""),
         model_overrides=dict(raw.get("model_overrides") or {}),
         cached_models=list(raw.get("cached_models") or []),
@@ -455,6 +470,8 @@ def _provider_to_dict(provider: ProviderConfig) -> dict[str, Any]:
         "models_endpoint": provider.models_endpoint,
         "default_model": provider.default_model,
         "target": provider.target,
+        "wire_protocol": provider.wire_protocol,
+        "gateway_headers": provider.gateway_headers,
         "permission_mode": provider.permission_mode,
         "model_overrides": dict(provider.model_overrides),
         "cached_models": list(provider.cached_models),

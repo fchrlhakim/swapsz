@@ -15,6 +15,7 @@ from typing import Any
 
 import tomli_w
 
+from szswap.accounts import antigravity_running
 from szswap.config import (
     AUTH_MODES,
     AppConfig,
@@ -886,6 +887,95 @@ def run_antigravity_isolated(
     agy_args: list[str] | None = None,
 ) -> int:
     spec = build_antigravity_launch_spec(provider, cwd=cwd, agy_args=agy_args)
+    try:
+        completed = subprocess.run(spec.command, env=spec.env, cwd=spec.cwd)
+    except OSError as exc:
+        raise EngineError(f"Failed to launch '{spec.command[0]}': {exc}") from exc
+    return completed.returncode
+
+
+# ---------------------------------------------------------------------------
+# Antigravity desktop app: enterprise-gateway env, no files touched
+# ---------------------------------------------------------------------------
+
+
+def _resolve_antigravity_app() -> str:
+    override = os.environ.get("SZSWAP_ANTIGRAVITY_APP", "").strip()
+    if override and Path(override).is_file():
+        return override
+    candidates = [
+        Path("/Applications/Antigravity.app/Contents/MacOS/Antigravity"),
+        Path.home() / "Applications/Antigravity.app/Contents/MacOS/Antigravity",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    raise EngineError(
+        "Could not locate Antigravity.app. Set SZSWAP_ANTIGRAVITY_APP to its executable."
+    )
+
+
+def build_antigravity_app_launch_spec(
+    provider: ProviderConfig,
+    cwd: Path | None = None,
+    app_args: list[str] | None = None,
+    szswap_dir: Path | None = None,
+) -> LaunchSpec:
+    """Launch Antigravity.app against an enterprise gateway via env only."""
+    if provider.target != "antigravity-app":
+        raise EngineError(f"Provider '{provider.id}' does not target the Antigravity app.")
+    if provider.auth_mode != "bearer":
+        raise EngineError("Antigravity app providers must use auth mode 'bearer'.")
+    if not provider.default_model:
+        raise EngineError(f"Provider '{provider.id}' needs a default model.")
+    token = _require_token(provider)
+    if antigravity_running():
+        raise EngineError(
+            "Antigravity.app (or its language server) is already running and would "
+            "ignore the gateway environment. Quit it completely, then retry."
+        )
+
+    launch_cwd = cwd if cwd is not None else Path.cwd()
+    if not launch_cwd.is_dir():
+        raise EngineError(f"Working directory '{launch_cwd}' does not exist or is not a directory.")
+
+    sdir = szswap_dir if szswap_dir is not None else get_szswap_dir()
+    profile_dir = sdir / "profiles" / "antigravity-app" / provider.id
+
+    models: list[str] = [provider.default_model]
+    for model in list(provider.cached_models) + list(provider.model_overrides.values()):
+        if model and model not in models:
+            models.append(model)
+
+    child_env = dict(os.environ)
+    for name in list(child_env):
+        if name.startswith("AGY_LLM_GATEWAY_"):
+            child_env.pop(name, None)
+    for name in ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_API_KEY"):
+        child_env.pop(name, None)
+    child_env["AGY_LLM_GATEWAY_URL"] = provider.base_url.rstrip("/")
+    child_env["AGY_LLM_GATEWAY_API_KEY"] = token
+    child_env["AGY_LLM_GATEWAY_WIRE_PROTOCOL"] = provider.wire_protocol
+    child_env["AGY_LLM_GATEWAY_MODELS"] = ",".join(models)
+    if provider.gateway_headers:
+        child_env["AGY_LLM_GATEWAY_HEADERS"] = provider.gateway_headers
+
+    command = [_resolve_antigravity_app()]
+    command.extend(list(app_args or []))
+    return LaunchSpec(
+        command=command,
+        env=child_env,
+        profile_dir=profile_dir,
+        cwd=launch_cwd,
+    )
+
+
+def run_antigravity_app(
+    provider: ProviderConfig,
+    cwd: Path | None = None,
+    app_args: list[str] | None = None,
+) -> int:
+    spec = build_antigravity_app_launch_spec(provider, cwd=cwd, app_args=app_args)
     try:
         completed = subprocess.run(spec.command, env=spec.env, cwd=spec.cwd)
     except OSError as exc:

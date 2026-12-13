@@ -378,7 +378,7 @@ def _antigravity_email_hint() -> str | None:
     return None
 
 
-def _antigravity_running() -> bool:
+def antigravity_running() -> bool:
     """Whether the desktop app or its language server is running (login cache)."""
     if os.name != "posix":
         return False
@@ -781,7 +781,7 @@ def activation_warnings(target: str) -> list[str]:
             "login. Stop it (`codex app-server daemon stop`) or run "
             "`codex --no-daemon`, then start Codex again."
         )
-    if target == TARGET_ANTIGRAVITY and _antigravity_running():
+    if target == TARGET_ANTIGRAVITY and antigravity_running():
         warnings.append(
             "Antigravity.app / its language server is running and caches the old "
             "login. Quit the app completely (Cmd-Q) and any agy session, then "
@@ -1094,6 +1094,7 @@ __all__ = [
     "accounts_root",
     "activate_account",
     "activation_warnings",
+    "antigravity_running",
     "active_account",
     "capture_account",
     "find_account",

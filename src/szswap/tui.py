@@ -84,7 +84,13 @@ PERMISSION_MODE_OPTIONS: list[tuple[str, str]] = [
 PROVIDER_TARGET_OPTIONS: list[tuple[str, str]] = [
     ("Claude Code", "claude"),
     ("Codex", "codex"),
-    ("Antigravity", "antigravity"),
+    ("Antigravity CLI", "antigravity"),
+    ("Antigravity App", "antigravity-app"),
+]
+
+WIRE_PROTOCOL_OPTIONS: list[tuple[str, str]] = [
+    ("genai (Gemini API)", "genai"),
+    ("openai (Chat Completions)", "openai"),
 ]
 
 ANTIGRAVITY_PERMISSION_MODE_OPTIONS: list[tuple[str, str]] = [
@@ -331,7 +337,15 @@ class ProviderListItem(ListItem):
         cached_count = len(provider.cached_models)
         live_tag = "  [bold #FBBF24]LIVE[/]" if is_hotswap_active else ""
 
-        target_tag = "  [bold #A78BFA]codex[/]" if provider.target == "codex" else ""
+        target_tag = (
+            "  [bold #A78BFA]codex[/]"
+            if provider.target == "codex"
+            else "  [bold #A78BFA]antigravity[/]"
+            if provider.target == "antigravity"
+            else "  [bold #A78BFA]app[/]"
+            if provider.target == "antigravity-app"
+            else ""
+        )
         line1 = (
             f"{dot} [bold #F8FAFC]{escape(provider.id)}[/]  "
             f"[#CBD5E1]{escape(provider.display_name)}[/]{target_tag}{live_tag}"
@@ -1110,6 +1124,13 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
                         disabled=self._is_edit,
                         id="sel-target",
                     )
+                    yield Label("Wire Protocol", id="lbl-wire-protocol", classes="field-label")
+                    yield Select(
+                        options=WIRE_PROTOCOL_OPTIONS,
+                        value=(p.wire_protocol if p else "genai"),
+                        allow_blank=False,
+                        id="sel-wire-protocol",
+                    )
                     yield Label("Display Name", classes="field-label")
                     yield Input(
                         value=p.display_name if p else "",
@@ -1156,6 +1177,12 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
                             placeholder="claude-opus-5-5",
                             id="inp-default-model",
                         )
+                    yield Label("Gateway Headers (optional)", id="lbl-gateway-headers", classes="field-label")
+                    yield Input(
+                        value=p.gateway_headers if p else "",
+                        placeholder="X-Cost-Center: Platform",
+                        id="inp-gateway-headers",
+                    )
                     yield Label("Permission Mode", id="lbl-permission-mode", classes="field-label")
                     yield Select(
                         options=PERMISSION_MODE_OPTIONS,
@@ -1213,6 +1240,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         return [
             self.query_one("#inp-id", Input),
             self.query_one("#sel-target", Select),
+            self.query_one("#sel-wire-protocol", Select),
             self.query_one("#inp-name", Input),
             self.query_one("#inp-url", Input),
             self.query_one("#sel-auth-mode", Select),
@@ -1220,6 +1248,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             self.query_one("#inp-api-key", Input),
             self.query_one("#inp-models-ep", Input),
             self.query_one("#inp-default-model", Input),
+            self.query_one("#inp-gateway-headers", Input),
             self.query_one("#sel-permission-mode", Select),
             self.query_one("#btn-fetch-models", Button),
         ]
@@ -1391,6 +1420,9 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
     def _is_antigravity_target(self) -> bool:
         return str(self.query_one("#sel-target", Select).value) == "antigravity"
 
+    def _is_app_target(self) -> bool:
+        return str(self.query_one("#sel-target", Select).value) == "antigravity-app"
+
     def _apply_target_mode(self, target: str) -> None:
         """Swap labels, permission options and the mapping table for the target."""
         is_codex = target == "codex"
@@ -1401,11 +1433,21 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         self._current_target = target
 
         is_antigravity = target == "antigravity"
+        is_app = target == "antigravity-app"
+        self.query_one("#lbl-wire-protocol", Label).display = is_app
+        self.query_one("#sel-wire-protocol", Select).display = is_app
+        self.query_one("#lbl-gateway-headers", Label).display = is_app
+        self.query_one("#inp-gateway-headers", Input).display = is_app
+        self.query_one("#lbl-permission-mode", Label).display = not is_app
+        self.query_one("#sel-permission-mode", Select).display = not is_app
+
         permission = self.query_one("#sel-permission-mode", Select)
         if is_codex:
             permission.set_options(CODEX_PERMISSION_MODE_OPTIONS)
         elif is_antigravity:
             permission.set_options(ANTIGRAVITY_PERMISSION_MODE_OPTIONS)
+        elif is_app:
+            permission.set_options([("Inherit (app settings)", "inherit")])
         else:
             permission.set_options(PERMISSION_MODE_OPTIONS)
         permission.value = self._perm_by_target[target] or "inherit"
@@ -1421,6 +1463,12 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
                 "Default Antigravity Model (optional)",
                 "gemini-4-hydrogen-high",
                 "GEMINI_API_KEY",
+            )
+        elif is_app:
+            label_text, placeholder, auth_placeholder = (
+                "Default App Model (optional)",
+                "gemini-4-hydrogen-high",
+                "GATEWAY_API_KEY",
             )
         else:
             label_text, placeholder, auth_placeholder = (
@@ -1441,6 +1489,10 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             panel.border_title = "Model Mapping (Antigravity \u2192 Provider)"
             subtitle = "Click or Enter an Antigravity model row"
             add_label = "+ Antigravity Model"
+        elif is_app:
+            panel.border_title = "Gateway Models"
+            subtitle = "Fetch, then select the default"
+            add_label = "+ Gateway Model"
         else:
             panel.border_title = "Model Mapping (Claude \u2192 Provider)"
             subtitle = "Click or Enter row to pick"
@@ -1449,6 +1501,13 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         self.query_one("#btn-pick-model", Button).label = "Pick Provider Model"
         self.query_one("#btn-add-claude-model", Button).label = add_label
         self._rebuild_mappings_table()
+
+    def _get_app_rows(self) -> list[str]:
+        current = self.query_one("#inp-default-model", Input).value.strip()
+        rows = list(dict.fromkeys(self._cached_models))
+        if current and current not in rows:
+            rows.insert(0, current)
+        return rows
 
     def _get_antigravity_rows(self) -> list[tuple[str, str]]:
         if self._antigravity_slots is None:
@@ -1507,7 +1566,27 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         self._row_model_ids = []
         target_row: int | None = None
 
-        if self._is_codex_target() or self._is_antigravity_target():
+        if self._is_app_target():
+            table.add_columns("Gateway Model", "Default")
+            current = self.query_one("#inp-default-model", Input).value.strip()
+            rows = self._get_app_rows()
+            if not rows:
+                table.add_row(
+                    Text("Fetch models to choose one", style="#64748B"),
+                    Text("—", style="#475569"),
+                    key="__empty__",
+                )
+            for idx, model in enumerate(rows):
+                chosen = model == current
+                table.add_row(
+                    Text(model, style="#F8FAFC"),
+                    Text("default" if chosen else "—", style="#4ADE80" if chosen else "#475569"),
+                    key=model,
+                )
+                self._row_model_ids.append(model)
+                if select_model_id is not None and model == select_model_id:
+                    target_row = idx
+        elif self._is_codex_target() or self._is_antigravity_target():
             if self._is_codex_target():
                 table.add_columns("Codex Model", "Provider Model")
                 rows = self._get_codex_rows()
@@ -1587,6 +1666,10 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         model_id = str(event.row_key.value) if event.row_key is not None else self._selected_claude_model_id()
         if not model_id or model_id == "__empty__":
             return
+        if self._is_app_target():
+            self.query_one("#inp-default-model", Input).value = model_id
+            self._rebuild_mappings_table(select_model_id=model_id)
+            return
         self._open_picker_for(model_id)
 
     @on(Button.Pressed, "#btn-pick-model")
@@ -1595,10 +1678,18 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         if not model_id:
             self.notify("Select a model row first.", severity="warning")
             return
+        if self._is_app_target():
+            self.query_one("#inp-default-model", Input).value = model_id
+            self._rebuild_mappings_table(select_model_id=model_id)
+            return
         self._open_picker_for(model_id)
 
     @on(Button.Pressed, "#btn-clear-mapping")
     def _on_clear_mapping_clicked(self) -> None:
+        if self._is_app_target():
+            self.query_one("#inp-default-model", Input).value = ""
+            self._rebuild_mappings_table()
+            return
         model_id = self._selected_claude_model_id()
         if not model_id:
             return
@@ -1609,11 +1700,16 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
     def _on_add_claude_model_clicked(self) -> None:
         codex = self._is_codex_target()
         antigravity = self._is_antigravity_target()
+        app_target = self._is_app_target()
 
         def _on_added(model_id: str | None) -> None:
             if not model_id:
                 return
-            if codex:
+            if app_target:
+                if model_id not in self._cached_models:
+                    self._cached_models.append(model_id)
+                self.query_one("#inp-default-model", Input).value = model_id
+            elif codex:
                 if model_id not in self._custom_codex_models:
                     self._custom_codex_models.append(model_id)
             elif antigravity:
@@ -1623,7 +1719,13 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
                 self._custom_claude_models.append(model_id)
             self._rebuild_mappings_table(select_model_id=model_id)
 
-        if codex:
+        if app_target:
+            modal = AddClaudeModelModal(
+                title="Add Gateway Model ID",
+                placeholder="e.g. gemini-4-hydrogen-high",
+                noun="gateway model",
+            )
+        elif codex:
             modal = AddClaudeModelModal(
                 title="Add Codex Model ID",
                 placeholder="e.g. gpt-5.5",
@@ -1664,7 +1766,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
 
         status_lbl.update("Fetching models...")
         try:
-            if str(self.query_one("#sel-target", Select).value) == "antigravity":
+            if str(self.query_one("#sel-target", Select).value) in ("antigravity", "antigravity-app"):
                 token = typed_key or resolve_env_var(auth_env) or ""
                 result = await fetch_gemini_models_async(base_url, token)
             else:
@@ -1707,10 +1809,12 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
                 raise ConfigError("Enter an env var name or paste an API key.")
             models_ep = self.query_one("#inp-models-ep", Input).value.strip() or "/v1/models"
             target = str(self.query_one("#sel-target", Select).value)
+            wire_protocol = str(self.query_one("#sel-wire-protocol", Select).value)
+            gateway_headers = self.query_one("#inp-gateway-headers", Input).value.strip()
             default_model = self.query_one("#inp-default-model", Input).value.strip()
             selected_mode = str(self.query_one("#sel-permission-mode", Select).value)
             permission_mode = "" if selected_mode == "inherit" else selected_mode
-            if target in ("codex", "antigravity") and not default_model:
+            if target in ("codex", "antigravity", "antigravity-app") and not default_model:
                 raise ConfigError(
                     f"{target.title()} providers need a default model (the provider model id)."
                 )
@@ -1757,6 +1861,8 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             models_endpoint=models_ep,
             default_model=default_model,
             target=target,
+            wire_protocol=wire_protocol,
+            gateway_headers=gateway_headers,
             permission_mode=permission_mode,
             model_overrides=clean_overrides,
             cached_models=list(self._cached_models),
@@ -2392,7 +2498,7 @@ class SzSwapApp(App[LaunchRequest | None]):
     @work(exclusive=True)
     async def _fetch_selected_provider(self, provider: ProviderConfig) -> None:
         try:
-            if provider.target == "antigravity":
+            if provider.target in ("antigravity", "antigravity-app"):
                 token = resolve_env_var(provider.auth_env) or ""
                 result = await fetch_gemini_models_async(provider.base_url, token)
             else:
