@@ -1,7 +1,7 @@
 {
   "name": "szswap",
   "version": "0.1.0",
-  "description": "Safe multi-provider & model-override switcher for Claude Code",
+  "description": "Provider & account switcher for Claude Code and Codex",
   "license": "MIT",
   "author": "seiz888",
   "homepage": "https://github.com/seiz888/szswap",

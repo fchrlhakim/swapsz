@@ -641,23 +641,50 @@ def find_account(target: str, query: str) -> AccountRecord:
     )
 
 
+def _codex_daemon_running() -> bool:
+    """Whether Codex's shared app-server daemon (which caches the login) is up."""
+    if os.name != "posix":
+        return False
+    try:
+        result = subprocess.run(
+            ["pgrep", "-f", "codex app-server"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and bool(result.stdout.strip())
+
+
 def activation_warnings(target: str) -> list[str]:
-    """Shell variables that could override the account just activated."""
+    """Shell variables and background processes that could override the account."""
     validate_target(target)
     names = _CODEX_OVERRIDE_ENV if target == TARGET_CODEX else _CLAUDE_OVERRIDE_ENV
     found = [name for name in names if os.environ.get(name)]
-    if not found:
-        return []
-    joined = ", ".join(found)
-    if target == TARGET_CODEX:
-        return [
-            f"{joined} is set in this shell and can override the Codex login. "
-            "Unset it (or start Codex from a clean shell) to use the switched account."
-        ]
-    return [
-        f"{joined} is set and may take precedence over the Claude Code login "
-        "(a provider hot-swap or shell export wins over the account)."
-    ]
+
+    warnings: list[str] = []
+    if found:
+        joined = ", ".join(found)
+        if target == TARGET_CODEX:
+            warnings.append(
+                f"{joined} is set in this shell and can override the Codex login. "
+                "Unset it (or start Codex from a clean shell) to use the switched account."
+            )
+        else:
+            warnings.append(
+                f"{joined} is set and may take precedence over the Claude Code login "
+                "(a provider hot-swap or shell export wins over the account)."
+            )
+
+    if target == TARGET_CODEX and _codex_daemon_running():
+        warnings.append(
+            "Codex's background app-server daemon is running and keeps the previous "
+            "login. Stop it (`codex app-server daemon stop`) or run "
+            "`codex --no-daemon`, then start Codex again."
+        )
+    return warnings
 
 
 def capture_account(

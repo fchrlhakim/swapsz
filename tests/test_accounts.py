@@ -232,6 +232,7 @@ def test_activation_warns_about_shell_overrides(
     for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(accounts, "_codex_daemon_running", lambda: False)
     assert activation_warnings("codex") == []
     assert activation_warnings("claude") == []
 
@@ -242,6 +243,19 @@ def test_activation_warns_about_shell_overrides(
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gw.example.com")
     claude_warnings = activation_warnings("claude")
     assert claude_warnings and "ANTHROPIC_BASE_URL" in claude_warnings[0]
+
+
+def test_activation_warns_about_the_codex_daemon(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in accounts._CODEX_OVERRIDE_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(accounts, "_codex_daemon_running", lambda: True)
+
+    warnings = activation_warnings("codex")
+    assert warnings
+    assert "app-server daemon" in warnings[0]
+    assert "--no-daemon" in warnings[0]
 
 
 # ---------------------------------------------------------------------------

@@ -1536,7 +1536,7 @@ class SzSwapApp(App[LaunchRequest | None]):
     """Main Textual TUI for managing Claude Code providers and model overrides."""
 
     TITLE = "szSwap"
-    SUB_TITLE = "Claude Code Provider & Model Switcher"
+    SUB_TITLE = "Claude Code providers · Claude Code & Codex accounts"
 
     BINDINGS = [
         Binding("a", "add_provider", "Add"),

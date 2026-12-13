@@ -297,7 +297,7 @@ def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="szswap",
-        description="Safe multi-provider & model-override switcher for Claude Code",
+        description="Provider & account switcher for Claude Code and Codex",
     )
     parser.add_argument("--version", action="version", version=f"szswap {__version__}")
     sub = parser.add_subparsers(dest="command")

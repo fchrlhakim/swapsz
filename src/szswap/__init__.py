@@ -1,4 +1,4 @@
-"""szSwap: safe multi-provider & model-override switcher for Claude Code."""
+"""szSwap: provider & account switcher for Claude Code and Codex."""
 
 __version__ = "0.1.0"
 
