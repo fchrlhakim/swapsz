@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -44,6 +45,7 @@ TARGET_LABELS: dict[str, str] = {
 }
 
 _ACCOUNT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+_LOGIN_TMP_PREFIX = ".login-"
 # Mirrors Claude Code's macOS keychain storage (see its
 # utils/secureStorage/macOsKeychainStorage.ts).
 CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials"
@@ -503,6 +505,8 @@ def _apply_payload(target: str, credentials: str, meta: dict[str, Any]) -> None:
 
 
 def _read_record(target: str, account_id: str) -> AccountRecord | None:
+    if not _ACCOUNT_ID_RE.fullmatch(account_id):
+        return None
     path = _record_path(target, account_id)
     if not path.is_file():
         return None
@@ -580,7 +584,9 @@ def list_accounts(target: str | None = None, *, mark_active: bool = True) -> lis
         if not root.is_dir():
             continue
         for child in sorted(root.iterdir()):
-            if not child.is_dir():
+            # In-progress sign-ins live in ".login-*" temp homes; skip anything
+            # that is not a valid account directory.
+            if not child.is_dir() or not _ACCOUNT_ID_RE.fullmatch(child.name):
                 continue
             record = _read_record(item_target, child.name)
             if record is not None:
@@ -751,11 +757,29 @@ def _resolve_binary(*names: str) -> str:
     raise AccountError(f"'{names[0]}' was not found on PATH.")
 
 
+def _cleanup_stale_login_dirs(max_age_seconds: float = 6 * 3600) -> None:
+    """Remove abandoned temp login homes without touching a live sign-in."""
+    root = accounts_root() / TARGET_CODEX
+    if not root.is_dir():
+        return
+    now = time.time()
+    for child in root.iterdir():
+        if not child.is_dir() or not child.name.startswith(_LOGIN_TMP_PREFIX):
+            continue
+        try:
+            age = now - child.stat().st_mtime
+        except OSError:
+            continue
+        if age >= max_age_seconds:
+            shutil.rmtree(child, ignore_errors=True)
+
+
 def _codex_login_payload(*, device_auth: bool = False) -> _Payload:
     binary = _resolve_binary("codex", "codex.cmd", "codex.exe")
+    _cleanup_stale_login_dirs()
     root = accounts_root() / TARGET_CODEX
     root.mkdir(parents=True, exist_ok=True)
-    temp_home = Path(tempfile.mkdtemp(prefix=".login-", dir=root))
+    temp_home = Path(tempfile.mkdtemp(prefix=_LOGIN_TMP_PREFIX, dir=root))
     try:
         (temp_home / "config.toml").write_text(_codex_temp_config(), encoding="utf-8")
         (temp_home / "config.toml").chmod(0o600)

@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -170,6 +171,46 @@ def test_capture_updates_existing_identity_instead_of_duplicating(env: dict[str,
     record = capture_account("codex", "work-laptop")
     assert record.account_id == "work"
     assert len(list_accounts("codex")) == 1
+
+
+def test_in_progress_login_dir_does_not_break_listing_or_capture(
+    env: dict[str, Path],
+) -> None:
+    _write_codex_auth(env["codex"], "work@example.com", "acc-work", "token-work")
+    capture_account("codex", "work")
+
+    # A login in another terminal is mid-flight: its temp home exists.
+    temp = accounts_root() / "codex" / ".login-abcdef"
+    temp.mkdir(parents=True)
+    (temp / "config.toml").write_text('cli_auth_credentials_store = "file"\n')
+
+    # Listing and further captures must ignore it, not fail on the name.
+    assert [r.account_id for r in list_accounts("codex")] == ["work"]
+    _write_codex_auth(env["codex"], "me@example.com", "acc-personal", "token-personal")
+    assert capture_account("codex", "personal").account_id == "personal"
+    assert temp.is_dir()  # never touched while a sign-in may be using it
+
+
+def test_stale_login_dir_is_cleaned_up_on_the_next_login(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stale = accounts_root() / "codex" / ".login-stale"
+    stale.mkdir(parents=True)
+    old = time.time() - 7 * 3600
+    os.utime(stale, (old, old))
+
+    def fake_run(cmd, env=None, check=False, **kwargs):  # type: ignore[no-untyped-def]
+        home = Path(dict(env or {})["CODEX_HOME"])
+        (home / "auth.json").write_text(
+            _auth_payload("new@example.com", "acc-new", "tok-new"), encoding="utf-8"
+        )
+        return subprocess.CompletedProcess(cmd, 0)
+
+    _fake_codex_binary(monkeypatch)
+    monkeypatch.setattr(accounts.subprocess, "run", fake_run)
+    login_capture("codex", "work")
+
+    assert not stale.exists()
 
 
 def test_ambiguous_email_requires_the_account_id(env: dict[str, Path]) -> None:
