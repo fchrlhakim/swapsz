@@ -791,7 +791,7 @@ def run_antigravity_isolated(
     cwd: Path | None = None,
     app_args: list[str] | None = None,
 ) -> int:
-    spec = build_antigravity_app_launch_spec(provider, cwd=cwd, app_args=app_args)
+    spec = build_antigravity_launch_spec(provider, cwd=cwd, app_args=app_args)
     try:
         completed = subprocess.run(spec.command, env=spec.env, cwd=spec.cwd)
     except OSError as exc:

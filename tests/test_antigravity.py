@@ -301,3 +301,23 @@ async def test_editor_uses_app_fields(
     assert saved.target == "antigravity"
     assert saved.default_model == "gw-a"
     assert saved.permission_mode == ""
+
+
+def test_run_antigravity_uses_the_spec(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_app = env["tmp"] / "Antigravity"
+    fake_app.write_text("#!/bin/sh\nexit 0\n")
+    fake_app.chmod(0o755)
+    monkeypatch.setenv("SZSWAP_ANTIGRAVITY_APP", str(fake_app))
+    seen: dict[str, object] = {}
+
+    def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
+        seen["cmd"] = list(cmd)
+        seen["env"] = kwargs.get("env")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(engine.subprocess, "run", fake_run)
+    assert engine.run_antigravity_isolated(_provider(), cwd=env["tmp"]) == 0
+    assert seen["cmd"] == [str(fake_app)]
+    assert seen["env"]["AGY_LLM_GATEWAY_URL"] == "https://gateway.example.com"
