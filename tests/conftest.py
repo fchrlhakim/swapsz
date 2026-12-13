@@ -10,4 +10,5 @@ import pytest
 @pytest.fixture(autouse=True)
 def _isolate_szswap_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SZSWAP_HOME", str(tmp_path / "szswap-home"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
     monkeypatch.delenv("SZSWAP_CLAUDE_DIR", raising=False)

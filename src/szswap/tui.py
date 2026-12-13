@@ -29,7 +29,6 @@ from textual.widgets import (
 )
 from textual.widgets.option_list import Option
 
-from szswap.accounts import TARGET_CLAUDE, TARGET_CODEX, TARGET_LABELS, active_account
 from szswap.accounts_tui import AccountsScreen
 from szswap.catalog import ClaudeModelSlot, get_claude_model_rows
 from szswap.config import (
@@ -57,7 +56,8 @@ from szswap.engine import (
     restore_anthropic,
 )
 from szswap.fetcher import FetchError, FetchResult, fetch_models_async
-from szswap.home_tui import HomeScreen, ModeSummary
+from szswap.sessions_tui import SessionsScreen
+from szswap.home_tui import HomeScreen
 
 FetchFn = Callable[..., Awaitable[FetchResult]]
 
@@ -1665,8 +1665,10 @@ class SzSwapApp(App[LaunchRequest | None]):
         initial_mode: str = "home",
     ) -> None:
         super().__init__()
-        if initial_mode not in ("home", "providers", "accounts"):
-            raise ValueError("initial_mode must be 'home', 'providers', or 'accounts'.")
+        if initial_mode not in ("home", "providers", "accounts", "sessions"):
+            raise ValueError(
+                "initial_mode must be 'home', 'providers', 'accounts', or 'sessions'."
+            )
         self.register_theme(SZSWAP_THEME)
         self.theme = "szswap"
         self._fetch_fn: FetchFn = fetch_fn or fetch_models_async
@@ -1726,24 +1728,8 @@ class SzSwapApp(App[LaunchRequest | None]):
             self.show_home()
         elif self._initial_mode == "accounts":
             self.push_screen(AccountsScreen(), lambda _result: self._refresh_all())
-
-    def _home_summary(self) -> ModeSummary:
-        status = get_status(self.cfg, claude_dir=self._claude_dir)
-        if status.mode == "anthropic":
-            hotswap = "Hot-Swap OFF (Anthropic Direct)"
-        else:
-            hotswap = f"Hot-Swap ON ({status.matched_provider_id or 'custom'})"
-        providers = f"{len(self.cfg.providers)} provider(s) · {hotswap}"
-
-        parts: list[str] = []
-        for target in (TARGET_CLAUDE, TARGET_CODEX):
-            record = active_account(target)
-            parts.append(
-                f"{TARGET_LABELS[target]}: {record.label}"
-                if record is not None
-                else f"{TARGET_LABELS[target]}: —"
-            )
-        return ModeSummary(providers=providers, accounts=" · ".join(parts))
+        elif self._initial_mode == "sessions":
+            self.push_screen(SessionsScreen(Path.cwd()))
 
     def action_home(self) -> None:
         self.show_home()
@@ -1751,7 +1737,7 @@ class SzSwapApp(App[LaunchRequest | None]):
     def show_home(self) -> None:
         self._refresh_status_banner()
         self.push_screen(
-            HomeScreen(self.cfg, self._claude_dir, self._home_summary),
+            HomeScreen(self.cfg, self._claude_dir),
             lambda _result: self._refresh_all(),
         )
 

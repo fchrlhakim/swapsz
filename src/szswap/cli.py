@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from szswap import __version__
@@ -38,6 +39,7 @@ from szswap.engine import (
     run_isolated,
 )
 from szswap.fetcher import FetchError, fetch_models
+from szswap.sessions import SessionError, list_codex_sessions
 from szswap.tui import LaunchRequest, SzSwapApp
 
 
@@ -261,6 +263,31 @@ def _cmd_account(args: argparse.Namespace) -> int:
     return 2
 
 
+def _cmd_sessions(args: argparse.Namespace) -> int:
+    cwd = None if args.all else Path.cwd()
+    sessions = list_codex_sessions(cwd=cwd, limit=max(1, args.limit))
+    if not sessions:
+        scope = "any folder" if args.all else str(Path.cwd())
+        print(f"No Codex sessions found for {scope}.")
+        return 0
+
+    print(f"{'WHEN':<12} {'PROJECT':<24} {'OWNER':<16} {'SIZE':>6}  SESSION")
+    for item in sessions:
+        when = datetime.fromtimestamp(item.updated_at).strftime("%m-%d %H:%M")
+        owner = item.owner_label or (
+            f"other {item.creator_account_id[:8]}" if item.creator_account_id else "unknown"
+        )
+        if item.owner_active:
+            owner += " *"
+        print(
+            f"{when:<12} {item.project[:24]:<24} {owner[:16]:<16} "
+            f"{item.size // 1024:>5}K  {item.uuid}"
+        )
+    print("\nResume with: codex resume <session>")
+    print("Or open `szswap` -> Codex sessions (resumes with --no-daemon).")
+    return 0
+
+
 def _cmd_providers() -> int:
     cfg = load_config()
     if not cfg.providers:
@@ -305,9 +332,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ui = sub.add_parser("ui", help="Launch the interactive TUI (default)")
     p_ui.add_argument(
         "--mode",
-        choices=["home", "providers", "accounts"],
+        choices=["home", "providers", "accounts", "sessions"],
         default="home",
-        help="Start view: the mode menu (default), the provider dashboard, or accounts",
+        help="Start view: the mode menu (default), providers, accounts, or Codex sessions",
     )
 
     p_run = sub.add_parser("run", help="Launch an isolated Claude Code session for a provider")
@@ -372,6 +399,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_account_remove = account_sub.add_parser("remove", help="Delete a saved account")
     p_account_remove.add_argument("target", choices=TARGETS)
     p_account_remove.add_argument("name")
+
+    p_sessions = sub.add_parser(
+        "sessions", help="List Codex sessions, including those from other accounts"
+    )
+    p_sessions.add_argument(
+        "--all", action="store_true", help="Every folder, not just the current one"
+    )
+    p_sessions.add_argument("--limit", type=int, default=50, help="Maximum rows (default 50)")
 
     sub.add_parser("providers", help="List configured providers and model overrides")
 
@@ -438,11 +473,13 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_key(args)
         if args.command == "account":
             return _cmd_account(args)
+        if args.command == "sessions":
+            return _cmd_sessions(args)
         if args.command == "providers":
             return _cmd_providers()
         print(f"error: unknown command '{args.command}'", file=sys.stderr)
         return 2
-    except (ConfigError, FetchError, EngineError, AccountError) as exc:
+    except (ConfigError, FetchError, EngineError, AccountError, SessionError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except OSError as exc:

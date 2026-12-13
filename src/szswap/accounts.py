@@ -784,6 +784,14 @@ def _resolve_binary(*names: str) -> str:
     raise AccountError(f"'{names[0]}' was not found on PATH.")
 
 
+def codex_clean_env() -> dict[str, str]:
+    """Environment for Codex with credentials-overriding variables removed."""
+    env = dict(os.environ)
+    for name in _CODEX_OVERRIDE_ENV:
+        env.pop(name, None)
+    return env
+
+
 def _cleanup_stale_login_dirs(max_age_seconds: float = 6 * 3600) -> None:
     """Remove abandoned temp login homes without touching a live sign-in."""
     root = accounts_root() / TARGET_CODEX
@@ -811,9 +819,7 @@ def _codex_login_payload(*, device_auth: bool = False) -> _Payload:
         (temp_home / "config.toml").write_text(_codex_temp_config(), encoding="utf-8")
         (temp_home / "config.toml").chmod(0o600)
 
-        env = dict(os.environ)
-        for name in _CODEX_OVERRIDE_ENV:
-            env.pop(name, None)
+        env = codex_clean_env()
         env["CODEX_HOME"] = str(temp_home)
 
         command = [binary, "login"]
