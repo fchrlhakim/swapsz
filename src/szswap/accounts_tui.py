@@ -560,10 +560,7 @@ class AccountsScreen(Screen[None]):
                 "the current login stays untouched."
             )
         elif target == TARGET_ANTIGRAVITY:
-            notice = (
-                "Your browser will open for Antigravity sign-in. Finish there and "
-                "return."
-            )
+            notice = "Your browser will open for Antigravity sign-in."
         else:
             notice = (
                 "Claude Code will open. Type /login, sign in with the other account, "
@@ -571,7 +568,12 @@ class AccountsScreen(Screen[None]):
             )
 
         try:
-            if getattr(self.app, "is_headless", False):
+            if target == TARGET_ANTIGRAVITY:
+                # The helper only opens the browser and waits for the callback; its
+                # output is captured, so there is no reason to hand over the terminal.
+                self.notify("Browser opened. Complete the sign-in there.")
+                record = login_capture(target, name)
+            elif getattr(self.app, "is_headless", False):
                 record = login_capture(target, name)
             else:
                 with self.app.suspend():

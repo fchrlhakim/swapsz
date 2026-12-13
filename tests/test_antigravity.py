@@ -335,3 +335,48 @@ def test_run_antigravity_uses_the_spec(
     assert engine.run_antigravity_isolated(_provider(), cwd=env["tmp"]) == 0
     assert seen["cmd"] == [str(fake_app)]
     assert seen["env"]["AGY_LLM_GATEWAY_URL"] == "https://gateway.example.com"
+
+
+def test_login_reports_ineligible_account(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(accounts, "_use_keychain", lambda: True)
+    monkeypatch.setattr(accounts, "_resolve_binary", lambda *names: "/usr/local/bin/agy")
+    monkeypatch.setattr(
+        accounts.subprocess,
+        "run",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(
+            cmd,
+            1,
+            stdout=(
+                "Waiting for sign-in to complete...\n"
+                "Error: Your current account is not eligible for Antigravity. "
+                "Verify your account to continue. "
+                "(https://accounts.google.com/v3/signin/continue?plt=secret)\n"
+            ),
+            stderr="",
+        ),
+    )
+    with pytest.raises(AccountError) as exc_info:
+        accounts.login_capture("antigravity", "work")
+    message = str(exc_info.value)
+    assert "not eligible" in message
+    assert "Plus" in message and "Pro" in message and "Ultra" in message
+    assert "accounts.google.com" not in message
+
+
+def test_login_success_is_captured(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(accounts, "_use_keychain", lambda: True)
+    monkeypatch.setattr(accounts, "_resolve_binary", lambda *names: "/usr/local/bin/agy")
+    monkeypatch.setattr(
+        accounts.subprocess,
+        "run",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(
+            cmd, 0, stdout="Sign-in complete. You can close this tab.\n", stderr=""
+        ),
+    )
+    monkeypatch.setattr(accounts, "_antigravity_credentials_read", lambda: "new-blob")
+    record = accounts.login_capture("antigravity", "work")
+    assert record.identity.startswith("blob:")

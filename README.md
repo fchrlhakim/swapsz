@@ -620,6 +620,7 @@ cached_models = []
 | Antigravity gateway returns 404 | Model IDs must match what the gateway serves; base URL must be the origin (no `/v1` suffix) |
 | Antigravity account switch has no effect | `GEMINI_API_KEY` is exported, so `agy` runs in API-key mode; unset it and restart `agy` |
 | Antigravity account switching errors on Linux/Windows | Only macOS Keychain is supported for now |
+| Sign-in says the account is not eligible | Antigravity needs a paid Google AI plan (Plus/Pro/Ultra); free accounts are rejected by Google. Use an eligible personal account |
 | Antigravity.app still shows the old account after `use` | Quit the app (Cmd-Q), make sure no `agy`/language-server process is left, then reopen |
 | Antigravity.app cannot use the gateway provider | Add a provider with **Target: Antigravity App**; it launches the app with `AGY_LLM_GATEWAY_*` env |
 | `szswap run app` refuses to launch | Antigravity.app or its language server is still running; quit it (Cmd-Q) first |

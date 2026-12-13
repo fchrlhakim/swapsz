@@ -240,8 +240,8 @@ def _cmd_account(args: argparse.Namespace) -> int:
             )
         elif args.target == "antigravity":
             print(
-                "Your browser will open for Antigravity sign-in. Finish there and "
-                "return; the new login is saved afterwards.",
+                "Your browser will open for Antigravity sign-in. Finish there; "
+                "the new login is saved afterwards.",
                 file=sys.stderr,
             )
         else:

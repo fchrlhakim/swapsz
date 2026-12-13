@@ -956,15 +956,56 @@ def _codex_login_payload(*, device_auth: bool = False) -> _Payload:
         shutil.rmtree(temp_home, ignore_errors=True)
 
 
+def _login_error_line(output: str) -> str:
+    """The first ``Error:`` line with URLs stripped (never echo tokens/links)."""
+    for line in output.splitlines():
+        text = line.strip()
+        if text.lower().startswith("error:"):
+            text = re.sub(r"https?://\S+", "", text).strip()
+            return text[:300]
+    return ""
+
+
 def _antigravity_login_payload() -> _Payload:
     binary = _resolve_binary("agy", "agy.exe")
     env = dict(os.environ)
     for name in _ANTIGRAVITY_OVERRIDE_ENV:
         env.pop(name, None)
     try:
-        subprocess.run([binary, "login"], env=env, check=False)
+        result = subprocess.run(
+            [binary, "login"],
+            env=env,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=300,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise AccountError(
+            "Timed out waiting for the browser sign-in. Run the login again."
+        ) from exc
     except OSError as exc:
         raise AccountError(f"Could not run '{binary}': {exc}") from exc
+
+    output = (result.stdout or "") + "\n" + (result.stderr or "")
+    lowered = output.lower()
+    if (
+        "not eligible for antigravity" in lowered
+        or "verify your account to continue" in lowered
+        or "try signing in with another personal google account" in lowered
+    ):
+        raise AccountError(
+            "This Google account is not eligible for Antigravity. Antigravity needs "
+            "a paid Google AI plan (Plus, Pro or Ultra); free accounts are rejected "
+            "by Google. Sign in with an eligible personal Google account."
+        )
+    if result.returncode != 0:
+        detail = _login_error_line(output)
+        message = "Antigravity sign-in did not finish."
+        if detail:
+            message = f"{message} {detail}"
+        raise AccountError(message)
     return _capture_current(TARGET_ANTIGRAVITY)
 
 
