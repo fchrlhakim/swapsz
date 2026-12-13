@@ -172,7 +172,7 @@ async def test_ui_accepts_pasted_key_and_stores_it(tmp_path: Path) -> None:
     claude_dir = tmp_path / "claude"
     claude_dir.mkdir()
 
-    app = SzSwapApp()
+    app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.click("#btn-add")
@@ -194,7 +194,7 @@ async def test_ui_accepts_pasted_key_and_stores_it(tmp_path: Path) -> None:
     assert get_secrets_path().exists()
 
     # Re-opening the editor shows that a key is already stored.
-    app = SzSwapApp()
+    app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.press("enter")
@@ -207,7 +207,7 @@ async def test_deleting_provider_removes_its_stored_key(tmp_path: Path) -> None:
     save_secret("SZ_API_KEY", TEST_KEY)
     save_config(AppConfig(default_provider="seiz", providers={"seiz": _provider()}))
 
-    app = SzSwapApp()
+    app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.click("#btn-delete")
@@ -236,7 +236,7 @@ async def test_fetch_uses_key_typed_before_saving(tmp_path: Path) -> None:
             status_code=200,
         )
 
-    app = SzSwapApp(fetch_fn=fake_fetch)
+    app = SzSwapApp(fetch_fn=fake_fetch, initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.click("#btn-add")
@@ -270,7 +270,7 @@ async def test_renaming_env_var_migrates_stored_key(tmp_path: Path) -> None:
     save_secret("SZ_API_KEY", TEST_KEY)
     save_config(AppConfig(default_provider="seiz", providers={"seiz": _provider()}))
 
-    app = SzSwapApp()
+    app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.press("enter")

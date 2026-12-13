@@ -44,7 +44,7 @@ async def test_add_provider_fetch_map_and_save(isolated_env: tuple[Path, Path]) 
             status_code=200,
         )
 
-    app = SzSwapApp(fetch_fn=fake_fetch)
+    app = SzSwapApp(fetch_fn=fake_fetch, initial_mode="providers")
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.click("#btn-add")
         await pilot.pause()
@@ -126,7 +126,7 @@ async def test_hotswap_and_switch_to_anthropic(isolated_env: tuple[Path, Path]) 
     )
     save_config(cfg)
 
-    app = SzSwapApp()
+    app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         initial_banner = str(app.query_one("#lbl-mode-status", Static).render())
@@ -186,7 +186,7 @@ async def test_dashboard_arrow_navigation_and_quick_map(isolated_env: tuple[Path
     )
     save_config(cfg)
 
-    app = SzSwapApp()
+    app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(132, 36)) as pilot:
         await pilot.pause()
         assert app.focused is not None
@@ -268,7 +268,7 @@ async def test_editor_explains_env_var_name_vs_raw_key(
     )
     save_config(cfg)
 
-    app = SzSwapApp()
+    app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(140, 40)) as pilot:
         await pilot.pause()
         await pilot.press("enter")
@@ -310,7 +310,7 @@ async def test_editor_and_modal_arrow_navigation(isolated_env: tuple[Path, Path]
     )
     save_config(cfg)
 
-    app = SzSwapApp()
+    app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(132, 36)) as pilot:
         await pilot.pause()
         # Press Enter on selected provider opens Editor; focus starts on inp-name (inp-id disabled).

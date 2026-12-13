@@ -388,7 +388,7 @@ async def test_add_existing_provider_id_requires_confirmation(
         await pilot.click("#btn-save")
         await pilot.pause()
 
-    app = SzSwapApp()
+    app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
 

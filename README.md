@@ -9,7 +9,7 @@ Switch between third-party Anthropic-compatible gateways and your default Anthro
 - **Mode A — Isolated launch (`szswap run`)**: Prepares a per-provider `CLAUDE_CONFIG_DIR` under `~/.szswap/profiles/<id>`, links/copies safe Claude Code directories and settings, and injects API credentials via process environment variables only (raw tokens are never written to disk).
 - **Mode B — Hot-Swap (`szswap use`)**: Atomically updates `~/.claude/settings.json` with a provider's base URL, auth credentials, and `modelOverrides`. Restore default Anthropic settings with `szswap use off`.
 - **Accounts (`szswap account …` / TUI `Accounts`)**: Captures the current Claude Code or Codex login and switches between saved ones (personal, work, …) without logging out. Separate from providers: this swaps the *subscription login*, not the API gateway.
-- **Interactive TUI (`szswap` / `szswap ui`)**: Manage providers, fetch models, map model overrides, launch isolated sessions, toggle Hot-Swap, and switch accounts.
+- **Interactive TUI (`szswap` / `szswap ui`)**: A landing screen first asks whether you want **Providers & Mapping** or **Accounts**; then manage providers, fetch models, map overrides, launch isolated sessions, toggle Hot-Swap, or switch logins.
 - **Model discovery (`szswap fetch`)**: Queries `<base_url>/v1/models` and caches available models per provider.
 - **Env-var-only secret references**: `~/.szswap/config.toml` stores only environment variable names (`auth_env`), never raw API keys. On Windows, user/machine registry environment variables are also resolved.
 
@@ -73,14 +73,19 @@ npm pack                     # szswap-<version>.tgz for the npm/bun wrapper
 
 ## Quickstart
 
-1. Launch the TUI and add a provider — paste the API key right into the editor
-   (or leave it blank and export `SZ_API_KEY` in your shell instead):
+1. Run `szswap`. The first screen asks which mode you want:
 
-   ```bash
-   szswap
-   ```
+   - **Providers & Mapping** — API gateways plus Claude model overrides;
+   - **Accounts** — which Claude Code / Codex login is active.
 
-2. Run Claude Code using an isolated profile or Hot-Swap:
+   `p` / `a` jump straight to a mode, `Esc` inside the TUI returns to the menu,
+   and `szswap ui --mode providers|accounts` skips the menu entirely.
+
+2. Add a provider (paste the API key right into the editor, or leave it blank and
+   export `SZ_API_KEY` in your shell instead), or capture the current login under
+   **Accounts**.
+
+3. Run Claude Code using an isolated profile or Hot-Swap:
 
    ```bash
    # Mode A: isolated CLAUDE_CONFIG_DIR, token stays in process env only
@@ -97,7 +102,7 @@ npm pack                     # szswap-<version>.tgz for the npm/bun wrapper
 
 | Command | Description |
 | --- | --- |
-| `szswap` / `szswap ui` | Launch the interactive TUI |
+| `szswap` / `szswap ui [--mode home\|providers\|accounts]` | Launch the TUI, optionally skipping the mode menu |
 | `szswap run <provider> [--dir PATH] [-- <claude_args>...]` | Launch an isolated Claude Code session for `<provider>`; unrecognized flags are forwarded to `claude` |
 | `szswap use <provider\|off\|anthropic\|default>` | Toggle Hot-Swap in `~/.claude/settings.json`; `off` restores the values that existed before |
 | `szswap status` | Show current Hot-Swap status, Claude account, and configured providers |
@@ -180,8 +185,9 @@ szswap account capture codex work
 szswap account use codex work    # plain `codex` now uses it
 ```
 
-In the TUI press **`s`** (or the **Accounts** button), pick the target, then
-**Capture Current / Use / Delete** (`c` / `u` / `d`).
+In the TUI, choose **Accounts** on the start menu (or press **`s`** on the
+provider dashboard), pick the target, then **Capture Current / Use / Delete**
+(`c` / `u` / `d`).
 
 ### What is captured and where
 

@@ -187,7 +187,7 @@ def test_hotswap_adds_and_removes_permissions_block(
 
 
 async def test_editor_saves_permission_mode(tmp_path: Path) -> None:
-    app = SzSwapApp()
+    app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(140, 48)) as pilot:
         await pilot.pause()
         await pilot.click("#btn-add")
@@ -205,7 +205,7 @@ async def test_editor_saves_permission_mode(tmp_path: Path) -> None:
     assert load_config().providers["seiz"].permission_mode == "bypassPermissions"
 
     # Switching back to "inherit" must clear it.
-    app = SzSwapApp()
+    app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(140, 48)) as pilot:
         await pilot.pause()
         await pilot.press("enter")

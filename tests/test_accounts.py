@@ -355,7 +355,7 @@ async def test_accounts_screen_captures_current_login(env: dict[str, Path]) -> N
 
     _write_codex_auth(env["codex"], "work@example.com", "acc-work", "token-work")
 
-    app = SzSwapApp()
+    app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.press("s")
@@ -393,7 +393,7 @@ async def test_accounts_screen_switches_login(env: dict[str, Path]) -> None:
     )
     capture_account("codex", "personal")
 
-    app = SzSwapApp()
+    app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.press("s")

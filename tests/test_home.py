@@ -1,0 +1,143 @@
+"""Landing screen flow: choose providers or accounts before doing anything."""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+
+import pytest
+
+from szswap import accounts
+from szswap.accounts import capture_account
+from szswap.accounts_tui import AccountsScreen
+from szswap.cli import build_parser
+from szswap.home_tui import HomeScreen
+from szswap.tui import SzSwapApp
+
+
+def _jwt(claims: dict) -> str:
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"header.{payload}.signature"
+
+
+def _write_codex_auth(codex_home: Path, email: str, account_id: str) -> None:
+    path = codex_home / "auth.json"
+    path.write_text(
+        json.dumps(
+            {
+                "tokens": {
+                    "id_token": _jwt(
+                        {
+                            "email": email,
+                            "https://api.openai.com/auth": {
+                                "chatgpt_account_id": account_id,
+                                "chatgpt_plan_type": "plus",
+                            },
+                        }
+                    ),
+                    "access_token": "token-" + account_id,
+                    "account_id": account_id,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.fixture
+def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
+    codex_home = tmp_path / "codex"
+    codex_home.mkdir()
+    claude_dir = tmp_path / "claude"
+    claude_dir.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+    monkeypatch.setenv("SZSWAP_CLAUDE_DIR", str(claude_dir))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", raising=False)
+    monkeypatch.setattr(accounts, "_use_keychain", lambda: False)
+    return {"codex": codex_home, "claude": claude_dir, "tmp": tmp_path}
+
+
+async def test_landing_screen_offers_both_modes(env: dict[str, Path]) -> None:
+    app = SzSwapApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert isinstance(app.screen, HomeScreen)
+        assert "0 provider(s)" in app.screen._providers_line
+        assert "Claude Code" in app.screen._accounts_line
+        assert "Codex" in app.screen._accounts_line
+
+        # Enter on the first card opens the provider dashboard.
+        await pilot.press("enter")
+        await pilot.pause()
+        assert not isinstance(app.screen, HomeScreen)
+        assert app.focused is not None
+        assert app.focused.id == "provider-list"
+
+
+async def test_landing_accounts_returns_to_menu(env: dict[str, Path]) -> None:
+    app = SzSwapApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.press("a")
+        await pilot.pause()
+        assert isinstance(app.screen, AccountsScreen)
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, HomeScreen)
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not isinstance(app.screen, HomeScreen)
+
+
+async def test_dashboard_escape_opens_the_menu(env: dict[str, Path]) -> None:
+    app = SzSwapApp(initial_mode="providers")
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert not isinstance(app.screen, HomeScreen)
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, HomeScreen)
+
+
+async def test_menu_keys_do_not_trigger_provider_actions(env: dict[str, Path]) -> None:
+    app = SzSwapApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert isinstance(app.screen, HomeScreen)
+
+        # `a` means Accounts on the menu, not "add provider".
+        await pilot.press("a")
+        await pilot.pause()
+        assert isinstance(app.screen, AccountsScreen)
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, HomeScreen)
+
+        # `e` (edit provider) must not open the provider editor over the menu.
+        await pilot.press("e")
+        await pilot.pause()
+        assert isinstance(app.screen, HomeScreen)
+
+
+async def test_landing_summary_shows_active_accounts(env: dict[str, Path]) -> None:
+    _write_codex_auth(env["codex"], "work@example.com", "acc-work")
+    capture_account("codex", "work")
+
+    app = SzSwapApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert isinstance(app.screen, HomeScreen)
+        assert "Codex: work" in app.screen._accounts_line
+        assert "Claude Code: —" in app.screen._accounts_line
+
+
+def test_cli_ui_accepts_mode() -> None:
+    parser = build_parser()
+    assert parser.parse_args(["ui"]).mode == "home"
+    assert parser.parse_args(["ui", "--mode", "accounts"]).mode == "accounts"
+    assert parser.parse_args(["ui", "--mode", "providers"]).mode == "providers"

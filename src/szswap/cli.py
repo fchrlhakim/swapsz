@@ -57,8 +57,8 @@ def _format_env_badge(var_name: str) -> str:
     return f"{label} (len={length})"
 
 
-def _cmd_ui() -> int:
-    result = SzSwapApp().run()
+def _cmd_ui(mode: str = "home") -> int:
+    result = SzSwapApp(initial_mode=mode).run()
     if isinstance(result, LaunchRequest):
         cfg = load_config()
         provider = _require_provider(cfg, result.provider_id)
@@ -273,7 +273,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"szswap {__version__}")
     sub = parser.add_subparsers(dest="command")
 
-    sub.add_parser("ui", help="Launch the interactive TUI (default)")
+    p_ui = sub.add_parser("ui", help="Launch the interactive TUI (default)")
+    p_ui.add_argument(
+        "--mode",
+        choices=["home", "providers", "accounts"],
+        default="home",
+        help="Start view: the mode menu (default), the provider dashboard, or accounts",
+    )
 
     p_run = sub.add_parser("run", help="Launch an isolated Claude Code session for a provider")
     _add_run_arguments(p_run)
@@ -377,7 +383,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command is None or args.command == "ui":
-            return _cmd_ui()
+            return _cmd_ui(getattr(args, "mode", "home"))
         if args.command == "run":
             return _cmd_run(args)
         if args.command == "use":

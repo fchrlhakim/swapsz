@@ -29,6 +29,7 @@ from textual.widgets import (
 )
 from textual.widgets.option_list import Option
 
+from szswap.accounts import TARGET_CLAUDE, TARGET_CODEX, TARGET_LABELS, active_account
 from szswap.accounts_tui import AccountsScreen
 from szswap.catalog import ClaudeModelSlot, get_claude_model_rows
 from szswap.config import (
@@ -56,6 +57,7 @@ from szswap.engine import (
     restore_anthropic,
 )
 from szswap.fetcher import FetchError, FetchResult, fetch_models_async
+from szswap.home_tui import HomeScreen, ModeSummary
 
 FetchFn = Callable[..., Awaitable[FetchResult]]
 
@@ -1544,6 +1546,7 @@ class SzSwapApp(App[LaunchRequest | None]):
         Binding("u", "toggle_hotswap", "Hot-Swap"),
         Binding("s", "accounts", "Accounts"),
         Binding("x", "delete_provider", "Delete"),
+        Binding("escape", "home", "Menu"),
         Binding("q", "quit", "Quit"),
     ]
 
@@ -1659,14 +1662,18 @@ class SzSwapApp(App[LaunchRequest | None]):
         config_path: Path | None = None,
         claude_dir: Path | None = None,
         launch_cwd: Path | None = None,
+        initial_mode: str = "home",
     ) -> None:
         super().__init__()
+        if initial_mode not in ("home", "providers", "accounts"):
+            raise ValueError("initial_mode must be 'home', 'providers', or 'accounts'.")
         self.register_theme(SZSWAP_THEME)
         self.theme = "szswap"
         self._fetch_fn: FetchFn = fetch_fn or fetch_models_async
         self._config_path = config_path
         self._claude_dir = claude_dir
         self._launch_cwd = launch_cwd
+        self._initial_mode = initial_mode
         self.cfg: AppConfig = load_config(path=config_path)
         self.selected_provider_id: str | None = None
         self._last_status: RuntimeStatus | None = None
@@ -1714,6 +1721,39 @@ class SzSwapApp(App[LaunchRequest | None]):
         detail_tbl.add_columns("Claude Model", "Provider Model")
         self._refresh_all()
         self.query_one("#provider-list", ListView).focus()
+
+        if self._initial_mode == "home":
+            self.show_home()
+        elif self._initial_mode == "accounts":
+            self.push_screen(AccountsScreen(), lambda _result: self._refresh_all())
+
+    def _home_summary(self) -> ModeSummary:
+        status = get_status(self.cfg, claude_dir=self._claude_dir)
+        if status.mode == "anthropic":
+            hotswap = "Hot-Swap OFF (Anthropic Direct)"
+        else:
+            hotswap = f"Hot-Swap ON ({status.matched_provider_id or 'custom'})"
+        providers = f"{len(self.cfg.providers)} provider(s) · {hotswap}"
+
+        parts: list[str] = []
+        for target in (TARGET_CLAUDE, TARGET_CODEX):
+            record = active_account(target)
+            parts.append(
+                f"{TARGET_LABELS[target]}: {record.label}"
+                if record is not None
+                else f"{TARGET_LABELS[target]}: —"
+            )
+        return ModeSummary(providers=providers, accounts=" · ".join(parts))
+
+    def action_home(self) -> None:
+        self.show_home()
+
+    def show_home(self) -> None:
+        self._refresh_status_banner()
+        self.push_screen(
+            HomeScreen(self.cfg, self._claude_dir, self._home_summary),
+            lambda _result: self._refresh_all(),
+        )
 
     def _action_buttons(self) -> list[Widget]:
         return list(self.query("#action-bar Button"))
