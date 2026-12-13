@@ -491,6 +491,37 @@ Snapshots (`account.json` + `credentials`) and the account directories are mode
 No usage/quota tracking or automatic switching is included; szswap captures,
 lists, and swaps logins only.
 
+## Account switching and platform policies
+
+Account switching only moves the credentials the official client already uses;
+szswap does not modify the client or its requests.
+
+| Target | What is read/written | By whom |
+| --- | --- | --- |
+| Claude Code | Keychain `Claude Code-credentials` (macOS) or `~/.claude/.credentials.json`, plus `oauthAccount` in `~/.claude.json` | the client itself |
+| Codex | `$CODEX_HOME/auth.json` | the client itself |
+| Antigravity | Keychain `gemini` / `antigravity`, captured after the official `agy login` browser flow | the app / helper |
+
+szswap does **not** patch binaries, proxy inference traffic, call provider APIs
+with stolen tokens, share credentials, or rotate accounts automatically to
+evade quotas. Launches use the official binaries (`claude`, `codex`,
+`Antigravity.app`); Antigravity gateway mode uses the documented
+`AGY_LLM_GATEWAY_*` environment variables.
+
+Things that can still get an account restricted, independently of szswap:
+
+- sharing an account or its credentials with other people;
+- creating accounts to bypass eligibility or limits (Antigravity requires a paid
+  Google AI plan: Plus, Pro or Ultra);
+- routing through a relay/gateway that is not authorized for that account — the
+  Antigravity gateway is an enterprise feature, and a random relay may violate
+  the provider's terms;
+- running the same account in several places at once, which can rotate refresh
+  tokens and sign other sessions out.
+
+Switching between accounts you own is the same operation as logging out and back
+in. Quota-driven automatic rotation is deliberately not implemented.
+
 ## Providers (Claude Code)
 
 ### Mapping: per-launch vs global
