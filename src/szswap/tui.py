@@ -74,6 +74,11 @@ PERMISSION_MODE_OPTIONS: list[tuple[str, str]] = [
     ("bypassPermissions", "bypassPermissions"),
 ]
 
+PROVIDER_TARGET_OPTIONS: list[tuple[str, str]] = [
+    ("Claude Code", "claude"),
+    ("Codex", "codex"),
+]
+
 SZSWAP_THEME = Theme(
     name="szswap",
     primary="#60A5FA",
@@ -300,7 +305,11 @@ class ProviderListItem(ListItem):
         cached_count = len(provider.cached_models)
         live_tag = "  [bold #FBBF24]LIVE[/]" if is_hotswap_active else ""
 
-        line1 = f"{dot} [bold #F8FAFC]{escape(provider.id)}[/]  [#CBD5E1]{escape(provider.display_name)}[/]{live_tag}"
+        target_tag = "  [bold #A78BFA]codex[/]" if provider.target == "codex" else ""
+        line1 = (
+            f"{dot} [bold #F8FAFC]{escape(provider.id)}[/]  "
+            f"[#CBD5E1]{escape(provider.display_name)}[/]{target_tag}{live_tag}"
+        )
         line2 = (
             f"  {key_badge} [#64748B]·[/] "
             f"[#CBD5E1]{ov_count} mapped[/] [#64748B]·[/] "
@@ -967,6 +976,9 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         padding: 0 1;
         height: auto;
     }
+    #row-default-model { height: auto; }
+    #row-default-model Input { width: 1fr; }
+    #row-default-model Button { margin-left: 1; }
     #fetch-row {
         height: auto;
         margin-top: 1;
@@ -1045,6 +1057,13 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
                         id="inp-id",
                         disabled=self._is_edit,
                     )
+                    yield Label("Target", classes="field-label")
+                    yield Select(
+                        options=PROVIDER_TARGET_OPTIONS,
+                        value=p.target if p else "claude",
+                        allow_blank=False,
+                        id="sel-target",
+                    )
                     yield Label("Display Name", classes="field-label")
                     yield Input(
                         value=p.display_name if p else "",
@@ -1084,13 +1103,20 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
                         placeholder="/v1/models",
                         id="inp-models-ep",
                     )
-                    yield Label("Default Claude Model (optional)", classes="field-label")
-                    yield Input(
-                        value=p.default_model if p else "",
-                        placeholder="claude-opus-5-5",
-                        id="inp-default-model",
-                    )
-                    yield Label("Permission Mode", classes="field-label")
+                    yield Label("Default Claude Model (optional)", id="lbl-default-model", classes="field-label")
+                    with Horizontal(id="row-default-model"):
+                        yield Input(
+                            value=p.default_model if p else "",
+                            placeholder="claude-opus-5-5",
+                            id="inp-default-model",
+                        )
+                        yield Button(
+                            "Pick",
+                            id="btn-pick-default-model",
+                            classes="chip",
+                            compact=True,
+                        )
+                    yield Label("Permission Mode", id="lbl-permission-mode", classes="field-label")
                     yield Select(
                         options=PERMISSION_MODE_OPTIONS,
                         value=(p.permission_mode if p and p.permission_mode else "inherit"),
@@ -1138,6 +1164,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         table.add_columns("Claude Model", "Alias", "Provider Model")
         self._rebuild_mappings_table()
         self._refresh_env_status()
+        self._apply_target_mode(str(self.query_one("#sel-target", Select).value))
 
         first_field = self.query_one("#inp-name" if self._is_edit else "#inp-id", Input)
         first_field.focus()
@@ -1145,6 +1172,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
     def _form_fields(self) -> list[Widget]:
         return [
             self.query_one("#inp-id", Input),
+            self.query_one("#sel-target", Select),
             self.query_one("#inp-name", Input),
             self.query_one("#inp-url", Input),
             self.query_one("#sel-auth-mode", Select),
@@ -1152,6 +1180,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             self.query_one("#inp-api-key", Input),
             self.query_one("#inp-models-ep", Input),
             self.query_one("#inp-default-model", Input),
+            self.query_one("#btn-pick-default-model", Button),
             self.query_one("#sel-permission-mode", Select),
             self.query_one("#btn-fetch-models", Button),
         ]
@@ -1184,7 +1213,10 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
                 event.prevent_default()
                 return
             if event.key == "right" and not isinstance(focused, Input):
-                table.focus()
+                if self.query_one("#editor-mappings", Vertical).display:
+                    table.focus()
+                else:
+                    self.query_one("#btn-fetch-models", Button).focus()
                 event.stop()
                 event.prevent_default()
                 return
@@ -1309,6 +1341,43 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
     @on(Input.Changed, "#inp-id")
     def _on_env_inputs_changed(self) -> None:
         self._refresh_env_status()
+
+    @on(Select.Changed, "#sel-target")
+    def _on_target_changed(self, event: Select.Changed) -> None:
+        self._apply_target_mode(str(event.value))
+
+    def _apply_target_mode(self, target: str) -> None:
+        """Codex providers are launch-only and use a single model id."""
+        is_codex = target == "codex"
+        self.query_one("#editor-mappings", Vertical).display = not is_codex
+        self.query_one("#lbl-permission-mode", Label).display = not is_codex
+        self.query_one("#sel-permission-mode", Select).display = not is_codex
+        self.query_one("#btn-pick-default-model", Button).display = is_codex
+        label = self.query_one("#lbl-default-model", Label)
+        label.update("Codex Model" if is_codex else "Default Claude Model (optional)")
+        placeholder = "gpt-5.5" if is_codex else "claude-opus-5-5"
+        self.query_one("#inp-default-model", Input).placeholder = placeholder
+        if is_codex:
+            self.query_one("#inp-auth-env", Input).placeholder = "SZ_CODEX_API_KEY"
+        else:
+            self.query_one("#inp-auth-env", Input).placeholder = "SZ_API_KEY"
+
+    @on(Button.Pressed, "#btn-pick-default-model")
+    def _pick_default_model(self) -> None:
+        inp = self.query_one("#inp-default-model", Input)
+
+        def _picked(result: str | None) -> None:
+            if result:
+                inp.value = result
+
+        self.app.push_screen(
+            ModelPickerModal(
+                claude_model_id="Codex model",
+                cached_models=self._cached_models,
+                current_value=inp.value.strip(),
+            ),
+            _picked,
+        )
 
     def _get_mapping_slots(self) -> list[ClaudeModelSlot]:
         slots = get_claude_model_rows(
@@ -1479,6 +1548,13 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             default_model = self.query_one("#inp-default-model", Input).value.strip()
             selected_mode = str(self.query_one("#sel-permission-mode", Select).value)
             permission_mode = "" if selected_mode == "inherit" else selected_mode
+            target = str(self.query_one("#sel-target", Select).value)
+            if target == "codex":
+                permission_mode = ""
+                if not default_model:
+                    raise ConfigError(
+                        "Codex providers need a model id: fetch models, then Pick or type one."
+                    )
         except ConfigError as exc:
             err_lbl.update(str(exc))
             self.notify(str(exc), severity="error")
@@ -1508,11 +1584,13 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
                     self.notify(message, severity="error")
                     return
 
-        clean_overrides = {
-            k.strip(): v.strip()
-            for k, v in self._overrides.items()
-            if k.strip() and v.strip()
-        }
+        clean_overrides = {}
+        if target == "claude":
+            clean_overrides = {
+                k.strip(): v.strip()
+                for k, v in self._overrides.items()
+                if k.strip() and v.strip()
+            }
         provider = ProviderConfig(
             id=pid,
             display_name=display_name,
@@ -1521,6 +1599,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             auth_env=auth_env,
             models_endpoint=models_ep,
             default_model=default_model,
+            target=target,
             permission_mode=permission_mode,
             model_overrides=clean_overrides,
             cached_models=list(self._cached_models),
@@ -1959,6 +2038,8 @@ class SzSwapApp(App[LaunchRequest | None]):
                     f"[bold #F8FAFC]{escape(provider.display_name)}[/]  "
                     f"[#64748B]({escape(provider.id)})[/]   "
                     f"[#38BDF8]{escape(provider.base_url)}[/]",
+                    f"[#64748B]Target   [/] [#A78BFA]{escape(provider.target)}[/]"
+                    + ("  [#64748B]launch-only (isolated CODEX_HOME)[/]" if provider.target == "codex" else ""),
                     f"[#64748B]Auth     [/] [#CBD5E1]{escape(provider.auth_mode)}[/]  "
                     f"[#334155]·[/]  [#E6EAF2]{escape(provider.auth_env)}[/]  {env_badge}",
                     f"[#64748B]Models   [/] [#CBD5E1]{escape(provider.models_endpoint)}[/]  "

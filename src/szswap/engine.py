@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import tomli_w
+
 from szswap.config import (
     AUTH_MODES,
     AppConfig,
@@ -337,6 +339,10 @@ def build_launch_spec(
     szswap_dir: Path | None = None,
 ) -> LaunchSpec:
     """Build LaunchSpec for running Claude Code in an isolated Mode A profile."""
+    if provider.target != "claude":
+        raise EngineError(
+            f"Provider '{provider.id}' targets Codex; use the Codex launch instead."
+        )
     if provider.auth_mode not in AUTH_MODES:
         raise EngineError(f"Unsupported auth mode '{provider.auth_mode}'.")
     launch_cwd = cwd if cwd is not None else Path.cwd()
@@ -399,6 +405,145 @@ def run_isolated(
         cwd=cwd,
         claude_args=claude_args,
     )
+    try:
+        completed = subprocess.run(spec.command, env=spec.env, cwd=spec.cwd)
+    except OSError as exc:
+        raise EngineError(f"Failed to launch '{spec.command[0]}': {exc}") from exc
+    return completed.returncode
+
+
+# ---------------------------------------------------------------------------
+# Codex providers: isolated CODEX_HOME, never the user's ~/.codex
+# ---------------------------------------------------------------------------
+
+
+def codex_env_key(provider: ProviderConfig) -> str:
+    """Environment variable Codex reads the provider key from."""
+    return f"SZSWAP_CODEX_{provider.id.upper().replace('-', '_')}_API_KEY"
+
+
+def _codex_provider_name(provider: ProviderConfig) -> str:
+    return f"szswap_{provider.id}"
+
+
+def _resolve_codex_executable() -> str:
+    for candidate in ("codex", "codex.cmd", "codex.exe"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    raise EngineError("Could not locate 'codex' executable on PATH.")
+
+
+def write_codex_profile_config(provider: ProviderConfig, profile_dir: Path) -> Path:
+    """Write the profile's config.toml defining the custom provider.
+
+    Only the szswap-owned profile directory is written; ``~/.codex/config.toml``
+    is never touched.
+    """
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    provider_name = _codex_provider_name(provider)
+    payload: dict[str, Any] = {
+        "model_provider": provider_name,
+        "cli_auth_credentials_store": "file",
+        "model_providers": {
+            provider_name: {
+                "name": provider.display_name,
+                "base_url": provider.base_url,
+                "env_key": codex_env_key(provider),
+                "wire_api": "responses",
+            }
+        },
+    }
+    if provider.default_model:
+        payload["model"] = provider.default_model
+    config_path = profile_dir / "config.toml"
+    rendered = tomli_w.dumps(payload)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=profile_dir,
+            prefix=".config.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = handle.name
+            handle.write(rendered)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, config_path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+    try:
+        config_path.chmod(0o600)
+    except OSError:
+        pass
+    return config_path
+
+
+def build_codex_launch_spec(
+    provider: ProviderConfig,
+    cwd: Path | None = None,
+    codex_args: list[str] | None = None,
+    szswap_dir: Path | None = None,
+) -> LaunchSpec:
+    """Build LaunchSpec for a Codex provider in an isolated CODEX_HOME."""
+    if provider.target != "codex":
+        raise EngineError(f"Provider '{provider.id}' targets Claude Code, not Codex.")
+    if provider.auth_mode != "bearer":
+        raise EngineError("Codex providers must use auth mode 'bearer'.")
+    token = _require_token(provider)
+
+    launch_cwd = cwd if cwd is not None else Path.cwd()
+    if not launch_cwd.is_dir():
+        raise EngineError(f"Working directory '{launch_cwd}' does not exist or is not a directory.")
+
+    sdir = szswap_dir if szswap_dir is not None else get_szswap_dir()
+    profile_dir = sdir / "profiles" / "codex" / provider.id
+    write_codex_profile_config(provider, profile_dir)
+
+    child_env = dict(os.environ)
+    for name in (
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "CODEX_ACCESS_TOKEN",
+        "OPENAI_ACCESS_TOKEN",
+        "OPENAI_BASE_URL",
+        "CODEX_HOME",
+        "CODEX_SQLITE_HOME",
+    ):
+        child_env.pop(name, None)
+    child_env["CODEX_HOME"] = str(profile_dir)
+    child_env[codex_env_key(provider)] = token
+
+    codex_bin = _resolve_codex_executable()
+    extra_args = list(codex_args) if codex_args else []
+    command = [codex_bin]
+    if not _has_cli_flag(extra_args, "--no-daemon"):
+        command.append("--no-daemon")
+    command.extend(extra_args)
+
+    return LaunchSpec(
+        command=command,
+        env=child_env,
+        profile_dir=profile_dir,
+        cwd=launch_cwd,
+    )
+
+
+def run_codex_isolated(
+    provider: ProviderConfig,
+    cwd: Path | None = None,
+    codex_args: list[str] | None = None,
+) -> int:
+    """Launch Codex against a provider without touching ~/.codex."""
+    spec = build_codex_launch_spec(provider, cwd=cwd, codex_args=codex_args)
     try:
         completed = subprocess.run(spec.command, env=spec.env, cwd=spec.cwd)
     except OSError as exc:
@@ -472,6 +617,11 @@ def apply_hotswap(
     szswap_dir: Path | None = None,
 ) -> Path:
     """Apply Mode B hotswap directly to Claude Code's settings.json atomically."""
+    if provider.target != "claude":
+        raise EngineError(
+            f"Provider '{provider.id}' targets Codex and is launch-only; "
+            "hot-swap would rewrite ~/.codex/config.toml."
+        )
     if provider.auth_mode not in AUTH_MODES:
         raise EngineError(f"Unsupported auth mode '{provider.auth_mode}'.")
     token = _require_token(provider)

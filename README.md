@@ -2,14 +2,18 @@
 
 Two switchers in one CLI/TUI:
 
-- **Providers (Claude Code)** — point Claude Code at an Anthropic-compatible
-  gateway, swap API keys, and map Claude model slots to the provider's models.
+- **Providers** — point a CLI at an API gateway: Anthropic-compatible routers
+  for Claude Code, Responses-API routers for Codex. Model mapping and permission
+  mode for Claude Code; isolated launch for Codex.
 - **Accounts (Claude Code & Codex)** — save several subscription logins and
   switch between them without logging out.
+- **Codex sessions** — browse rollouts (including other accounts') and resume
+  any of them by UUID.
 
 | What you need | Works with | Section |
 | --- | --- | --- |
-| Gateway/base URL + model mapping + permission mode | Claude Code | [Providers](#providers-claude-code) |
+| Gateway/base URL + model mapping + permission mode | Claude Code | [Claude Code providers](#providers-claude-code) |
+| Responses-API gateway + model, isolated launch | Codex | [Codex providers](#codex-providers-launch-only) |
 | Swap personal / work / workspace logins | Claude Code, Codex | [Accounts](#accounts-claude-code--codex) |
 
 Everything is available from a [Textual](https://textual.textualize.io/) TUI or
@@ -18,20 +22,24 @@ plain CLI; nothing requires hand-editing `~/.claude/settings.json` or
 
 ## Features
 
-**Providers — Claude Code**
+**Providers — Claude Code and Codex**
 
-- **Mode A — Isolated launch (`szswap run`)**: prepares a per-provider
-  `CLAUDE_CONFIG_DIR` under `~/.szswap/profiles/<id>`, links/copies safe Claude
-  Code directories and settings, and injects credentials through the process
-  environment only.
-- **Mode B — Hot-Swap (`szswap use`)**: atomically updates
+- **Claude Code, Mode A — isolated launch (`szswap run`)**: prepares a
+  per-provider `CLAUDE_CONFIG_DIR` under `~/.szswap/profiles/<id>`, links/copies
+  safe Claude Code directories and settings, and injects credentials through the
+  process environment only.
+- **Claude Code, Mode B — Hot-Swap (`szswap use`)**: atomically updates
   `~/.claude/settings.json` with the provider's base URL, credentials, model
   overrides and optional `permissions.defaultMode`. `szswap use off` restores the
   previous values.
+- **Codex — isolated launch (`szswap run`)**: generates a `config.toml` inside
+  `~/.szswap/profiles/codex/<id>/` defining a Responses-API provider, injects the
+  key through `env_key`, and starts `codex --no-daemon`. Your `~/.codex` is never
+  modified.
 - **Model discovery (`szswap fetch`)**: queries `<base_url>/v1/models` and caches
   the result per provider.
-- **Permission mode** per provider (`inherit`, `default`, `acceptEdits`, `plan`,
-  `bypassPermissions`).
+- **Permission mode** per Claude provider (`inherit`, `default`, `acceptEdits`,
+  `plan`, `bypassPermissions`).
 
 **Accounts — Claude Code and Codex**
 
@@ -188,12 +196,52 @@ In the TUI both are under **Accounts** (or press `s` on the provider dashboard).
 
 | Command | Description |
 | --- | --- |
-| `szswap run <provider> [--dir PATH] [-- <claude_args>...]` | Launch an isolated Claude Code session; unrecognized flags are forwarded to `claude` |
+| `szswap run <provider> [--dir PATH] [-- <cli_args>...]` | Launch an isolated session for a Claude Code **or Codex** provider; unknown flags are forwarded to that CLI |
 | `szswap use <provider\|off\|anthropic\|default>` | Toggle Hot-Swap in `~/.claude/settings.json`; `off` restores the previous values |
 | `szswap status` | Hot-Swap state, detected Claude account, configured providers |
 | `szswap fetch <provider>` | Fetch and cache models from the provider's models endpoint |
 | `szswap key set\|clear <provider>` | Store (prompted) or remove an API key in `~/.szswap/secrets.json` |
 | `szswap providers` | List providers, permission mode, and model overrides |
+
+## Codex providers (launch-only)
+
+Codex supports custom OpenAI-compatible providers in `config.toml`:
+
+```toml
+model = "gpt-5.5"
+model_provider = "szswap_router"
+
+[model_providers.szswap_router]
+name = "My Router"
+base_url = "https://router.example.com/v1"
+env_key = "SZSWAP_CODEX_ROUTER_API_KEY"
+wire_api = "responses"
+```
+
+szswap generates that file inside its own profile and never edits
+`~/.codex/config.toml` or `~/.codex/auth.json`.
+
+1. Providers → **+ Add Provider** → **Target: Codex**
+2. Base URL = router root. It must expose the OpenAI **Responses** API —
+   `wire_api = "responses"` is the only value Codex supports.
+3. Paste the key, **Fetch Models**, then **Pick** a model.
+4. **▶ Launch** or `szswap run router`.
+
+What a launch does:
+
+- writes `~/.szswap/profiles/codex/<id>/config.toml` (mode `0600`);
+- sets `CODEX_HOME` to that profile and removes `CODEX_SQLITE_HOME`,
+  `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`, `OPENAI_ACCESS_TOKEN`
+  from the child environment;
+- passes the key through `SZSWAP_CODEX_<ID>_API_KEY` (sent as a Bearer token);
+- runs `codex --no-daemon` in your working directory (extra args forwarded).
+
+The profile is fully isolated: your real `~/.codex` config, auth, sessions and
+history are untouched and not shared. `szswap use` refuses Codex providers —
+global hot-swap for Codex does not exist on purpose.
+
+Routers that only implement Chat Completions fail with 404s or empty streams;
+put a Responses-compatible gateway (for example LiteLLM) in front.
 
 ## Accounts (Claude Code & Codex)
 
@@ -418,6 +466,7 @@ base_url = "https://api.example.com"
 auth_mode = "bearer" # "bearer" or "x-api-key"
 auth_env = "MY_GATEWAY_API_KEY"
 models_endpoint = "/v1/models"
+target = "claude" # "claude" or "codex" (Codex providers are launch-only)
 default_model = ""
 permission_mode = "" # "", "default", "acceptEdits", "plan", "bypassPermissions"
 cached_models = []
@@ -436,6 +485,7 @@ cached_models = []
 | `~/.szswap/accounts/<target>/<id>/` | login snapshots (`0600`) |
 | `~/.szswap/state.json` | pre-Hot-Swap values, restored by `use off` |
 | `~/.szswap/profiles/<id>/` | isolated Claude Code profiles for `run` |
+| `~/.szswap/profiles/codex/<id>/` | generated Codex provider config for `run` (your `~/.codex` is untouched) |
 | `~/.szswap/venv/` | private Python env used by the npm/bun wrapper |
 | `$CODEX_HOME/sessions/` | Codex rollouts (read-only for szswap; Codex scopes them per account) |
 
@@ -449,6 +499,8 @@ cached_models = []
 | Codex says the credential store is not supported | Set `cli_auth_credentials_store = "file"` in `~/.codex/config.toml` and log in again |
 | Claude Code ignores the switched account | Restart sessions / the IDE tab; macOS Keychain cache expires shortly |
 | Pasting an API key is rejected | That field takes the **variable name**; paste the key into **API Key** instead |
+| Codex provider returns 404s or an empty stream | The router must speak the OpenAI Responses API (`wire_api = "responses"`); Chat-Completions-only routers need a translating gateway |
+| `szswap use` refuses a Codex provider | Codex providers are launch-only by design; use `szswap run <provider>` |
 | `szswap` opens the provider dashboard instead of the menu | You used `szswap ui --mode providers`; bare `szswap` shows the menu |
 
 ## Updating
@@ -477,6 +529,7 @@ rm -rf ~/.szswap/venv && szswap --version
 - Provider keys pasted in the UI live in `~/.szswap/secrets.json` (mode `0600`, owner-only). Resolution order is: process env → secrets file → Windows user/machine registry. Deleting the provider removes its key unless another provider shares the same env var.
 - Login snapshots live in `~/.szswap/accounts/` with mode `0600`. They contain the same access/refresh tokens as the live login, so treat that directory like a password store.
 - **Mode A (`szswap run`)** injects the token through the process environment only; it is never written into the profile's `settings.json`.
+- **Codex providers** are launch-only: the generated profile config contains the `env_key` *name*, never the key, and the real `~/.codex/config.toml` / `auth.json` are not modified.
 - **Mode B (`szswap use`)** writes the resolved token into `~/.claude/settings.json` (`env.ANTHROPIC_AUTH_TOKEN` or `env.ANTHROPIC_API_KEY`) as required by Claude Code's settings file, and sets the file mode to `0600`.
 - **Account switching** writes `~/.codex/auth.json` / the Claude credential store with mode `0600`, and the macOS Keychain item the way Claude Code itself writes it (secret passed over stdin as hex, never in argv).
 - Before the first Hot-Swap, the previous `env` / `modelOverrides` / `permissions.defaultMode` values are snapshotted to `~/.szswap/state.json` (mode `0600`). `szswap use off` restores them exactly.

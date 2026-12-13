@@ -36,6 +36,7 @@ from szswap.engine import (
     apply_hotswap,
     get_status,
     restore_anthropic,
+    run_codex_isolated,
     run_isolated,
 )
 from szswap.fetcher import FetchError, fetch_models
@@ -65,6 +66,8 @@ def _cmd_ui(mode: str = "home") -> int:
     if isinstance(result, LaunchRequest):
         cfg = load_config()
         provider = _require_provider(cfg, result.provider_id)
+        if provider.target == "codex":
+            return run_codex_isolated(provider, cwd=result.cwd)
         return run_isolated(provider, cfg, cwd=result.cwd)
     return 0
 
@@ -72,9 +75,11 @@ def _cmd_ui(mode: str = "home") -> int:
 def _cmd_run(args: argparse.Namespace) -> int:
     cfg = load_config()
     provider = _require_provider(cfg, args.provider)
-    claude_args = list(getattr(args, "claude_args", None) or [])
+    forwarded = list(getattr(args, "claude_args", None) or [])
     cwd = Path(args.dir).expanduser() if args.dir else None
-    return run_isolated(provider, cfg, cwd=cwd, claude_args=claude_args)
+    if provider.target == "codex":
+        return run_codex_isolated(provider, cwd=cwd, codex_args=forwarded)
+    return run_isolated(provider, cfg, cwd=cwd, claude_args=forwarded)
 
 
 def _cmd_use(args: argparse.Namespace) -> int:
@@ -89,6 +94,11 @@ def _cmd_use(args: argparse.Namespace) -> int:
 
     cfg = load_config()
     provider = _require_provider(cfg, target)
+    if provider.target == "codex":
+        raise ConfigError(
+            f"Provider '{provider.id}' targets Codex and is launch-only. "
+            f"Run `szswap run {provider.id}` (hot-swap would rewrite ~/.codex)."
+        )
     settings_path = apply_hotswap(provider)
     print(f"Hot-Swap ON: '{provider.id}' ({provider.display_name}).")
     print(f"  Base URL:  {provider.base_url}")
@@ -127,7 +137,7 @@ def _cmd_status() -> int:
             p = cfg.providers[pid]
             badge = _format_env_badge(p.auth_env)
             print(
-                f"  - {p.id} ({p.display_name}): {p.base_url} "
+                f"  - {p.id} ({p.display_name}) [{p.target}]: {p.base_url} "
                 f"[{p.auth_env}: {badge}] ({len(p.model_overrides)} overrides)"
             )
     return 0
@@ -299,6 +309,7 @@ def _cmd_providers() -> int:
         badge = _format_env_badge(p.auth_env)
         print(f"{p.id} ({p.display_name})")
         print(f"  Base URL:      {p.base_url}")
+        print(f"  Target:        {p.target}")
         print(f"  Auth:          {p.auth_mode} via {p.auth_env} [{badge}]")
         print(f"  Permission:    {p.permission_mode or '(inherit)'}")
         print(f"  Cached Models: {len(p.cached_models)}")
@@ -337,7 +348,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Start view: the mode menu (default), providers, accounts, or Codex sessions",
     )
 
-    p_run = sub.add_parser("run", help="Launch an isolated Claude Code session for a provider")
+    p_run = sub.add_parser(
+        "run", help="Launch an isolated Claude Code or Codex session for a provider"
+    )
     _add_run_arguments(p_run)
 
     p_use = sub.add_parser(
@@ -421,8 +434,8 @@ def _parse_run_argv(argv: list[str]) -> argparse.Namespace:
     """
     run_parser = argparse.ArgumentParser(
         prog="szswap run",
-        description="Launch an isolated Claude Code session for a provider. "
-        "Any unrecognized argument is forwarded to claude.",
+        description="Launch an isolated Claude Code or Codex session for a provider. "
+        "Any unrecognized argument is forwarded to the CLI.",
     )
     _add_run_arguments(run_parser)
     args, rest = run_parser.parse_known_args(argv)

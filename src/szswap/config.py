@@ -21,6 +21,7 @@ class ConfigError(ValueError):
 
 
 AUTH_MODES: tuple[str, ...] = ("bearer", "x-api-key")
+PROVIDER_TARGETS: tuple[str, ...] = ("claude", "codex")
 
 PERMISSION_MODES: tuple[str, ...] = ("default", "acceptEdits", "plan", "bypassPermissions")
 _PERMISSION_MODE_ALIASES: dict[str, str] = {
@@ -114,6 +115,14 @@ def _validate_auth_mode(mode: str) -> str:
     return mode
 
 
+def validate_provider_target(target: str) -> str:
+    """Which CLI a provider is for: ``claude`` or ``codex``."""
+    cleaned = (target or "claude").strip().lower()
+    if cleaned not in PROVIDER_TARGETS:
+        raise ConfigError(f"Provider target must be one of {PROVIDER_TARGETS}.")
+    return cleaned
+
+
 def validate_permission_mode(mode: str) -> str:
     """Normalize a Claude Code permission mode; '' means inherit the global setting."""
     key = (mode or "").strip().lower()
@@ -136,6 +145,7 @@ class ProviderConfig:
     auth_env: str = ""
     models_endpoint: str = "/v1/models"
     default_model: str = ""
+    target: str = "claude"
     permission_mode: str = ""
     model_overrides: dict[str, str] = field(default_factory=dict)
     cached_models: list[str] = field(default_factory=list)
@@ -149,6 +159,12 @@ class ProviderConfig:
             self.auth_env = validate_env_var_name(self.auth_env)
         self.models_endpoint = (self.models_endpoint or "").strip() or "/v1/models"
         self.default_model = (self.default_model or "").strip()
+        self.target = validate_provider_target(self.target)
+        if self.target == "codex" and self.auth_mode != "bearer":
+            raise ConfigError(
+                "Codex providers must use auth_mode='bearer': Codex sends the key "
+                "from env_key as a Bearer token."
+            )
         self.permission_mode = validate_permission_mode(self.permission_mode)
 
         cleaned_overrides: dict[str, str] = {}
@@ -374,6 +390,7 @@ def _provider_from_dict(pid: str, raw: dict[str, Any]) -> ProviderConfig:
         auth_env=str(raw.get("auth_env") or ""),
         models_endpoint=str(raw.get("models_endpoint") or "/v1/models"),
         default_model=str(raw.get("default_model") or ""),
+        target=str(raw.get("target") or "claude"),
         permission_mode=str(raw.get("permission_mode") or ""),
         model_overrides=dict(raw.get("model_overrides") or {}),
         cached_models=list(raw.get("cached_models") or []),
@@ -389,6 +406,7 @@ def _provider_to_dict(provider: ProviderConfig) -> dict[str, Any]:
         "auth_env": provider.auth_env,
         "models_endpoint": provider.models_endpoint,
         "default_model": provider.default_model,
+        "target": provider.target,
         "permission_mode": provider.permission_mode,
         "model_overrides": dict(provider.model_overrides),
         "cached_models": list(provider.cached_models),
@@ -476,6 +494,7 @@ def save_config(cfg: AppConfig, path: Path | None = None) -> Path:
             raise ConfigError(f"Provider key '{pid}' does not match provider.id '{validated_id}'.")
         validate_base_url(provider.base_url)
         _validate_auth_mode(provider.auth_mode)
+        validate_provider_target(provider.target)
         if provider.auth_env:
             validate_env_var_name(provider.auth_env)
         serialized_providers[validated_id] = _provider_to_dict(provider)
