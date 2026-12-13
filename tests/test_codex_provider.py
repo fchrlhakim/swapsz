@@ -7,10 +7,11 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from textual.widgets import Input, Select
+from textual.widgets import DataTable, Input, Select
 
 from szswap import cli, engine
 from szswap.config import AppConfig, ConfigError, ProviderConfig, load_config, save_config
+from szswap.fetcher import FetchResult
 from szswap.engine import (
     EngineError,
     apply_hotswap,
@@ -162,7 +163,20 @@ def test_cli_providers_shows_target(
 
 
 async def test_editor_saves_a_codex_provider(env: dict[str, Path]) -> None:
-    app = SzSwapApp(initial_mode="providers")
+    async def fake_fetch(
+        base_url: str,
+        auth_mode: str,
+        auth_env: str,
+        models_endpoint: str = "/v1/models",
+        token: str | None = None,
+    ) -> FetchResult:
+        return FetchResult(
+            models=["gpt-5.5", "gpt-5.4"],
+            endpoint_used=f"{base_url}/v1/models",
+            status_code=200,
+        )
+
+    app = SzSwapApp(fetch_fn=fake_fetch, initial_mode="providers")
     async with app.run_test(size=(150, 50)) as pilot:
         await pilot.pause()
         await pilot.click("#btn-add")
@@ -175,8 +189,22 @@ async def test_editor_saves_a_codex_provider(env: dict[str, Path]) -> None:
         screen.query_one("#inp-name", Input).value = "My Router"
         screen.query_one("#inp-url", Input).value = "https://router.example.com/v1"
         screen.query_one("#inp-auth-env", Input).value = "ROUTER_KEY"
-        screen.query_one("#inp-default-model", Input).value = "gpt-5.5"
         await pilot.pause()
+
+        # The manual model field is gone for Codex; models come from Fetch.
+        assert screen.query_one("#row-default-model").display is False
+        assert screen.query_one("#lbl-default-model").display is False
+
+        await pilot.click("#btn-fetch-models")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        table = screen.query_one("#tbl-mappings", DataTable)
+        assert table.row_count == 2
+        table.focus()
+        await pilot.press("enter")  # select the first fetched model
+        await pilot.pause()
+
         await pilot.click("#btn-save")
         await pilot.pause()
 

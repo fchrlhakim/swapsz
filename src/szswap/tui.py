@@ -608,9 +608,20 @@ class ConfirmReplaceProviderModal(ModalScreen[bool]):
 
 
 class AddClaudeModelModal(ModalScreen[str | None]):
-    """Modal to add a custom Claude model ID row to the mapping table."""
+    """Modal to add a custom model id to the list."""
 
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
+
+    def __init__(
+        self,
+        title: str = "Add Custom Claude Model ID",
+        placeholder: str = "e.g. claude-opus-6",
+        noun: str = "Claude model",
+    ) -> None:
+        super().__init__()
+        self._title = title
+        self._placeholder = placeholder
+        self._noun = noun
 
     DEFAULT_CSS = """
     AddClaudeModelModal {
@@ -640,14 +651,14 @@ class AddClaudeModelModal(ModalScreen[str | None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="add-claude-dialog"):
-            yield Input(placeholder="e.g. claude-opus-6", id="inp-custom-claude-model")
+            yield Input(placeholder=self._placeholder, id="inp-custom-claude-model")
             with Horizontal(id="add-claude-buttons"):
                 yield Button("Add Model", id="btn-add-model-ok", variant="primary", classes="chip", compact=True)
                 yield Button("Cancel", id="btn-add-model-cancel", classes="chip", compact=True)
 
     def on_mount(self) -> None:
         dialog = self.query_one("#add-claude-dialog", Vertical)
-        dialog.border_title = "Add Custom Claude Model ID"
+        dialog.border_title = self._title
         dialog.border_subtitle = "Enter to add · Esc cancel"
         self.query_one("#inp-custom-claude-model", Input).focus()
 
@@ -681,7 +692,7 @@ class AddClaudeModelModal(ModalScreen[str | None]):
     def _submit(self) -> None:
         value = self.query_one("#inp-custom-claude-model", Input).value.strip()
         if not value:
-            self.notify("Enter a Claude model ID.", severity="warning")
+            self.notify(f"Enter a {self._noun} id.", severity="warning")
             return
         self.dismiss(value)
 
@@ -1036,6 +1047,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         self._cached_models: list[str] = list(existing.cached_models) if existing else []
         self._overrides: dict[str, str] = dict(existing.model_overrides) if existing else {}
         self._custom_claude_models: list[str] = []
+        self._codex_model: str = existing.default_model if existing else ""
         self._row_model_ids: list[str] = []
 
     def compose(self) -> ComposeResult:
@@ -1110,12 +1122,6 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
                             placeholder="claude-opus-5-5",
                             id="inp-default-model",
                         )
-                        yield Button(
-                            "Pick",
-                            id="btn-pick-default-model",
-                            classes="chip",
-                            compact=True,
-                        )
                     yield Label("Permission Mode", id="lbl-permission-mode", classes="field-label")
                     yield Select(
                         options=PERMISSION_MODE_OPTIONS,
@@ -1180,7 +1186,6 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             self.query_one("#inp-api-key", Input),
             self.query_one("#inp-models-ep", Input),
             self.query_one("#inp-default-model", Input),
-            self.query_one("#btn-pick-default-model", Button),
             self.query_one("#sel-permission-mode", Select),
             self.query_one("#btn-fetch-models", Button),
         ]
@@ -1346,38 +1351,35 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
     def _on_target_changed(self, event: Select.Changed) -> None:
         self._apply_target_mode(str(event.value))
 
+    def _is_codex_target(self) -> bool:
+        return str(self.query_one("#sel-target", Select).value) == "codex"
+
     def _apply_target_mode(self, target: str) -> None:
-        """Codex providers are launch-only and use a single model id."""
+        """Codex picks its model from the provider list; Claude maps slots."""
         is_codex = target == "codex"
-        self.query_one("#editor-mappings", Vertical).display = not is_codex
+        if is_codex and not self._codex_model:
+            self._codex_model = self.query_one("#inp-default-model", Input).value.strip()
+
+        self.query_one("#lbl-default-model", Label).display = not is_codex
+        self.query_one("#row-default-model", Horizontal).display = not is_codex
         self.query_one("#lbl-permission-mode", Label).display = not is_codex
         self.query_one("#sel-permission-mode", Select).display = not is_codex
-        self.query_one("#btn-pick-default-model", Button).display = is_codex
-        label = self.query_one("#lbl-default-model", Label)
-        label.update("Codex Model" if is_codex else "Default Claude Model (optional)")
-        placeholder = "gpt-5.5" if is_codex else "claude-opus-5-5"
-        self.query_one("#inp-default-model", Input).placeholder = placeholder
-        if is_codex:
-            self.query_one("#inp-auth-env", Input).placeholder = "SZ_CODEX_API_KEY"
-        else:
-            self.query_one("#inp-auth-env", Input).placeholder = "SZ_API_KEY"
-
-    @on(Button.Pressed, "#btn-pick-default-model")
-    def _pick_default_model(self) -> None:
-        inp = self.query_one("#inp-default-model", Input)
-
-        def _picked(result: str | None) -> None:
-            if result:
-                inp.value = result
-
-        self.app.push_screen(
-            ModelPickerModal(
-                claude_model_id="Codex model",
-                cached_models=self._cached_models,
-                current_value=inp.value.strip(),
-            ),
-            _picked,
+        self.query_one("#inp-auth-env", Input).placeholder = (
+            "SZ_CODEX_API_KEY" if is_codex else "SZ_API_KEY"
         )
+
+        panel = self.query_one("#editor-mappings", Vertical)
+        panel.border_title = (
+            "Provider Models (Codex)" if is_codex else "Model Mapping (Claude \u2192 Provider)"
+        )
+        panel.border_subtitle = (
+            "Fetch, then select one" if is_codex else "Click or Enter row to pick"
+        )
+        self.query_one("#btn-pick-model", Button).label = "Select" if is_codex else "Pick Model"
+        self.query_one("#btn-add-claude-model", Button).label = (
+            "+ Model" if is_codex else "+ Claude Model"
+        )
+        self._rebuild_mappings_table()
 
     def _get_mapping_slots(self) -> list[ClaudeModelSlot]:
         slots = get_claude_model_rows(
@@ -1396,23 +1398,45 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         table = self.query_one("#tbl-mappings", DataTable)
         prev_row = table.cursor_row if table.row_count > 0 else 0
 
-        table.clear(columns=False)
-        slots = self._get_mapping_slots()
+        table.clear(columns=True)
         self._row_model_ids = []
         target_row: int | None = None
 
-        for idx, slot in enumerate(slots):
-            replacement = self._overrides.get(slot.id, "")
-            alias_cell = Text(slot.alias or "—", style="#64748B")
-            target_cell = (
-                Text(replacement, style="#A78BFA")
-                if replacement
-                else Text("— (default)", style="#475569")
-            )
-            table.add_row(Text(slot.id, style="#E6EAF2"), alias_cell, target_cell, key=slot.id)
-            self._row_model_ids.append(slot.id)
-            if select_model_id is not None and slot.id == select_model_id:
-                target_row = idx
+        if self._is_codex_target():
+            table.add_columns("Provider Model", "Selected")
+            models = list(dict.fromkeys(self._cached_models))
+            if self._codex_model and self._codex_model not in models:
+                models.insert(0, self._codex_model)
+            if not models:
+                table.add_row(
+                    Text("Fetch models to choose one", style="#64748B"),
+                    Text("—", style="#475569"),
+                    key="__empty__",
+                )
+            for idx, model in enumerate(models):
+                chosen = model == self._codex_model
+                table.add_row(
+                    Text(model, style="#F8FAFC"),
+                    Text("selected" if chosen else "—", style="#4ADE80" if chosen else "#475569"),
+                    key=model,
+                )
+                self._row_model_ids.append(model)
+                if select_model_id is not None and model == select_model_id:
+                    target_row = idx
+        else:
+            table.add_columns("Claude Model", "Alias", "Provider Model")
+            for idx, slot in enumerate(self._get_mapping_slots()):
+                replacement = self._overrides.get(slot.id, "")
+                alias_cell = Text(slot.alias or "—", style="#64748B")
+                target_cell = (
+                    Text(replacement, style="#A78BFA")
+                    if replacement
+                    else Text("— (default)", style="#475569")
+                )
+                table.add_row(Text(slot.id, style="#E6EAF2"), alias_cell, target_cell, key=slot.id)
+                self._row_model_ids.append(slot.id)
+                if select_model_id is not None and slot.id == select_model_id:
+                    target_row = idx
 
         if self._row_model_ids:
             if target_row is None:
@@ -1452,19 +1476,32 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
     @on(DataTable.RowSelected, "#tbl-mappings")
     def _on_mapping_row_selected(self, event: DataTable.RowSelected) -> None:
         model_id = str(event.row_key.value) if event.row_key is not None else self._selected_claude_model_id()
-        if model_id:
-            self._open_picker_for(model_id)
+        if not model_id or model_id == "__empty__":
+            return
+        if self._is_codex_target():
+            self._codex_model = model_id
+            self._rebuild_mappings_table(select_model_id=model_id)
+            return
+        self._open_picker_for(model_id)
 
     @on(Button.Pressed, "#btn-pick-model")
     def _on_pick_model_clicked(self) -> None:
         model_id = self._selected_claude_model_id()
         if not model_id:
-            self.notify("Select a Claude model row first.", severity="warning")
+            self.notify("Select a model row first.", severity="warning")
+            return
+        if self._is_codex_target():
+            self._codex_model = model_id
+            self._rebuild_mappings_table(select_model_id=model_id)
             return
         self._open_picker_for(model_id)
 
     @on(Button.Pressed, "#btn-clear-mapping")
     def _on_clear_mapping_clicked(self) -> None:
+        if self._is_codex_target():
+            self._codex_model = ""
+            self._rebuild_mappings_table()
+            return
         model_id = self._selected_claude_model_id()
         if not model_id:
             return
@@ -1473,14 +1510,32 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
 
     @on(Button.Pressed, "#btn-add-claude-model")
     def _on_add_claude_model_clicked(self) -> None:
+        codex = self._is_codex_target()
+
         def _on_added(model_id: str | None) -> None:
             if not model_id:
+                return
+            if codex:
+                if model_id not in self._cached_models:
+                    self._cached_models.append(model_id)
+                self._codex_model = model_id
+                self._rebuild_mappings_table(select_model_id=model_id)
                 return
             if model_id not in self._custom_claude_models:
                 self._custom_claude_models.append(model_id)
             self._rebuild_mappings_table(select_model_id=model_id)
 
-        self.app.push_screen(AddClaudeModelModal(), _on_added)
+        if codex:
+            self.app.push_screen(
+                AddClaudeModelModal(
+                    title="Add Codex Model ID",
+                    placeholder="e.g. gpt-5.5",
+                    noun="Codex model",
+                ),
+                _on_added,
+            )
+        else:
+            self.app.push_screen(AddClaudeModelModal(), _on_added)
 
     @on(Button.Pressed, "#btn-fetch-models")
     def _on_fetch_models_clicked(self) -> None:
@@ -1524,6 +1579,8 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
 
         self._cached_models = list(result.models)
         status_lbl.update(f"Fetched {len(result.models)} models from {result.endpoint_used}")
+        if self._is_codex_target():
+            self._rebuild_mappings_table(select_model_id=self._codex_model or None)
 
     @on(Button.Pressed, "#btn-save")
     def _on_save_clicked(self) -> None:
@@ -1545,15 +1602,19 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             else:
                 raise ConfigError("Enter an env var name or paste an API key.")
             models_ep = self.query_one("#inp-models-ep", Input).value.strip() or "/v1/models"
-            default_model = self.query_one("#inp-default-model", Input).value.strip()
+            target = str(self.query_one("#sel-target", Select).value)
+            default_model = (
+                self._codex_model.strip()
+                if target == "codex"
+                else self.query_one("#inp-default-model", Input).value.strip()
+            )
             selected_mode = str(self.query_one("#sel-permission-mode", Select).value)
             permission_mode = "" if selected_mode == "inherit" else selected_mode
-            target = str(self.query_one("#sel-target", Select).value)
             if target == "codex":
                 permission_mode = ""
                 if not default_model:
                     raise ConfigError(
-                        "Codex providers need a model id: fetch models, then Pick or type one."
+                        "Codex providers need a model: fetch models, then select a row."
                     )
         except ConfigError as exc:
             err_lbl.update(str(exc))

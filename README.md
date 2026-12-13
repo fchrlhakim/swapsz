@@ -224,7 +224,9 @@ szswap generates that file inside its own profile and never edits
 1. Providers → **+ Add Provider** → **Target: Codex**
 2. Base URL = router root. It must expose the OpenAI **Responses** API —
    `wire_api = "responses"` is the only value Codex supports.
-3. Paste the key, **Fetch Models**, then **Pick** a model.
+3. Paste the key, then **Fetch Models**. The right panel lists the provider's
+   models — select a row (`Enter`/click) to use it, or **+ Model** to add an id
+   by hand. The selected row is marked `selected`.
 4. **▶ Launch** or `szswap run router`.
 
 What a launch does:
