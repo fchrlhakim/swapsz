@@ -4,8 +4,8 @@ Two switchers in one CLI/TUI:
 
 - **Providers** — point a CLI or the Antigravity desktop app at an API gateway:
   Anthropic-compatible routers for Claude Code, Responses-API routers for Codex,
-  Gemini-native / enterprise gateways for Antigravity CLI and Antigravity.app.
-  Model mapping and permission modes per target; isolated launches.
+  enterprise gateways for Antigravity.app. Model mapping and permission modes
+  per target; isolated launches.
 - **Accounts (Claude Code, Codex & Antigravity)** — save several subscription
   logins and switch between them without logging out.
 - **Codex sessions inside Accounts** — with the Codex target selected, the
@@ -16,8 +16,7 @@ Two switchers in one CLI/TUI:
 | --- | --- | --- |
 | Gateway/base URL + model mapping + permission mode | Claude Code | [Claude Code providers](#providers-claude-code) |
 | Responses-API gateway + model, isolated launch | Codex | [Codex providers](#codex-providers-launch-only) |
-| Gemini-native gateway + model, isolated launch | Antigravity (`agy`) | [Antigravity providers](#antigravity-providers-launch-only) |
-| Enterprise-gateway env, desktop app launch | Antigravity.app | [Antigravity App providers](#antigravity-app-providers-launch-only) |
+| Enterprise-gateway env, desktop app launch | Antigravity.app | [Antigravity providers](#antigravity-providers-launch-only) |
 | Swap personal / work / workspace logins | Claude Code, Codex, Antigravity | [Accounts](#accounts-claude-code-codex--antigravity) |
 
 Everything is available from a [Textual](https://textual.textualize.io/) TUI or
@@ -78,9 +77,9 @@ plain CLI; nothing requires hand-editing `~/.claude/settings.json` or
 - The CLIs you use:
   - `claude` on `PATH` for Claude Code providers and accounts;
   - `codex` on `PATH` for Codex providers and accounts;
-  - `agy` (Antigravity CLI) on `PATH` for Antigravity CLI providers and accounts;
-  - Antigravity.app installed for app-provider launches (macOS path, or set
-    `SZSWAP_ANTIGRAVITY_APP`).
+  - Antigravity.app installed for Antigravity providers (macOS path, or set
+    `SZSWAP_ANTIGRAVITY_APP`); the Antigravity sign-in helper (`agy login`) is used
+    only to open the browser for account login.
 
 ## Installation
 
@@ -181,15 +180,15 @@ szswap account use claude work
 ### Antigravity accounts
 
 ```bash
-szswap account capture antigravity personal   # current agy login
-szswap account login antigravity work          # opens agy: /login, then exit
-szswap account use antigravity work
+szswap account capture antigravity personal   # save the app's current login
+szswap account login antigravity work          # opens the browser to sign in
+szswap account use antigravity work            # quit/reopen Antigravity.app
 ```
 
 ### Antigravity provider
 
 ```bash
-szswap run agw --dir ~/project   # agy --settings <private file>, Gemini API key
+szswap run agw --dir ~/project   # launches Antigravity.app with gateway env
 ```
 
 In the TUI both are under **Accounts** (or press `s` on the provider dashboard).
@@ -216,8 +215,8 @@ In the TUI both are under **Accounts** (or press `s` on the provider dashboard).
 
 ### Providers — Claude Code, Codex & Antigravity
 
-`run`/`fetch`/`key` work for every target; `use` is Claude Code only (the other
-targets are launch-only).
+`run`/`fetch`/`key` work for every target; `use` is Claude Code only (Codex and
+Antigravity are launch-only).
 
 | Command | Description |
 | --- | --- |
@@ -301,42 +300,10 @@ put a Responses-compatible gateway (for example LiteLLM) in front.
 
 ## Antigravity providers (launch-only)
 
-Antigravity CLI (`agy`) can talk to any **Gemini-native** gateway
-(`POST /v1beta/models/{model}:streamGenerateContent`), not to OpenAI-only
-routers. szswap drives that mode for you:
-
-1. Providers → **+ Add Provider** → **Target: Antigravity**
-2. Base URL = gateway **origin** (no `/v1` or `/v1beta` suffix). It must expose
-   the Gemini API.
-3. Paste the key, **Fetch Models** (tries `/v1beta/models`, then an OpenAI-shaped
-   `/v1/models` list), set the **Default Antigravity Model** and a
-   **Permission Mode**.
-4. Map **Antigravity models** to provider model ids in the right-hand table —
-   each mapping becomes a `customModels` entry, so `/model` in `agy` lists the
-   Antigravity names while requests use the mapped model id.
-5. **▶ Launch** or `szswap run agw`.
-
-What a launch does:
-
-- writes `~/.szswap/profiles/antigravity/<id>/settings.json` (mode `0600`);
-- passes it with `--settings <path>`, so your real
-  `~/.gemini/antigravity-cli/settings.json` is never read or written;
-- sets `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL` in the child environment
-  (the key never lands in the settings file);
-- runs `agy` in your working directory; permission modes map to
-  `--mode accept-edits|auto|plan` or `--dangerously-skip-permissions`.
-
-For the desktop app, use **Target: Antigravity App** (next section), which drives
-the app's `AGY_LLM_GATEWAY_*` enterprise-gateway mode. Its own BYOK Gemini API
-key setting has no custom base URL, and the IDE extension cannot use API keys.
-`szswap use` refuses Antigravity providers (launch-only).
-
-## Antigravity App providers (launch-only)
-
-The desktop app reads the same enterprise-gateway settings from environment
-variables. szswap launches the app binary (`Contents/MacOS/Antigravity`) with
-them, so **no file is touched**: not `~/.antigravity/settings.json`, not
-`admin_settings.json`.
+Antigravity.app reads enterprise-gateway settings from environment variables.
+szswap launches the app binary (`Contents/MacOS/Antigravity`) with them, so **no
+file is touched**: not `~/.antigravity/settings.json`, not `admin_settings.json`.
+This is the only Antigravity provider mode; the old `agy` CLI target is gone.
 
 | Variable | Filled from the provider |
 | --- | --- |
@@ -346,10 +313,10 @@ them, so **no file is touched**: not `~/.antigravity/settings.json`, not
 | `AGY_LLM_GATEWAY_MODELS` | default model + fetched/mapped models |
 | `AGY_LLM_GATEWAY_HEADERS` | optional custom headers |
 
-1. Providers → **+ Add Provider** → **Target: Antigravity App**
+1. Providers → **+ Add Provider** → **Target: Antigravity**
 2. Gateway origin, paste the key, **Fetch Models**
 3. Set the **Default App Model**, **Wire Protocol**, optional headers
-4. **▶ Launch** or `szswap run app`
+4. **▶ Launch** or `szswap run agw`
 
 **Quit Antigravity.app completely first.** A running Electron instance ignores
 the environment and hands off to itself, so the launch is refused while the app
@@ -365,7 +332,7 @@ Providers and accounts are independent:
 
 | | What it changes | Applies to |
 | --- | --- | --- |
-| Provider | API gateway, token, model mapping, permission mode | Claude Code, Codex, Antigravity |
+| Provider | API gateway, token, model list | Claude Code, Codex, Antigravity |
 | Account | Which **subscription login** is active | Claude Code, Codex, Antigravity |
 
 ### Adding and switching
@@ -626,7 +593,7 @@ cached_models = []
 | `~/.szswap/state.json` | pre-Hot-Swap values, restored by `use off` |
 | `~/.szswap/profiles/<id>/` | isolated Claude Code profiles for `run` |
 | `~/.szswap/profiles/codex/<id>/` | generated Codex provider config + model catalog for `run` (your `~/.codex` is untouched) |
-| `~/.szswap/profiles/antigravity/<id>/` | generated `agy` settings for `run` (your `~/.gemini` is untouched) |
+| `~/.szswap/profiles/antigravity/<id>/` | reserved for Antigravity launches; app providers write no files |
 | `~/.szswap/venv/` | private Python env used by the npm/bun wrapper |
 | `$CODEX_HOME/sessions/` | Codex rollouts (read-only for szswap; Codex scopes them per account) |
 
@@ -642,7 +609,7 @@ cached_models = []
 | Pasting an API key is rejected | That field takes the **variable name**; paste the key into **API Key** instead |
 | Codex provider returns 404s or an empty stream | The router must speak the OpenAI Responses API (`wire_api = "responses"`); Chat-Completions-only routers need a translating gateway |
 | `szswap use` refuses a Codex/Antigravity provider | Those providers are launch-only by design; use `szswap run <provider>` |
-| Antigravity gateway returns 404 | `agy` needs a Gemini-native `/v1beta` endpoint; OpenAI-only routers do not work. Base URL must be the origin |
+| Antigravity gateway returns 404 | Model IDs must match what the gateway serves; base URL must be the origin (no `/v1` suffix) |
 | Antigravity account switch has no effect | `GEMINI_API_KEY` is exported, so `agy` runs in API-key mode; unset it and restart `agy` |
 | Antigravity account switching errors on Linux/Windows | Only macOS Keychain is supported for now |
 | Antigravity.app still shows the old account after `use` | Quit the app (Cmd-Q), make sure no `agy`/language-server process is left, then reopen |
@@ -678,8 +645,7 @@ rm -rf ~/.szswap/venv && szswap --version
 - Login snapshots live in `~/.szswap/accounts/` with mode `0600`. They contain the same access/refresh tokens as the live login, so treat that directory like a password store.
 - **Mode A (`szswap run`)** injects the token through the process environment only; it is never written into the profile's `settings.json`.
 - **Codex providers** are launch-only: the generated profile config contains the `env_key` *name*, never the key, and the real `~/.codex/config.toml` / `auth.json` are not modified.
-- **Antigravity CLI providers** pass the key through `GEMINI_API_KEY` only; the generated `--settings` file contains no secret and your real `~/.gemini` settings are untouched.
-- **Antigravity App providers** inject the key only through `AGY_LLM_GATEWAY_API_KEY`; no settings file is written.
+- **Antigravity providers** inject the key only through `AGY_LLM_GATEWAY_API_KEY`; no settings file is written.
 - **Mode B (`szswap use`)** writes the resolved token into `~/.claude/settings.json` (`env.ANTHROPIC_AUTH_TOKEN` or `env.ANTHROPIC_API_KEY`) as required by Claude Code's settings file, and sets the file mode to `0600`.
 - **Account switching** writes `~/.codex/auth.json` / the Claude credential store with mode `0600`, and the macOS Keychain item the way Claude Code itself writes it (secret passed over stdin as hex, never in argv).
 - Before the first Hot-Swap, the previous `env` / `modelOverrides` / `permissions.defaultMode` values are snapshotted to `~/.szswap/state.json` (mode `0600`). `szswap use off` restores them exactly.

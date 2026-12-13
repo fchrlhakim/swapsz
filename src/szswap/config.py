@@ -21,7 +21,7 @@ class ConfigError(ValueError):
 
 
 AUTH_MODES: tuple[str, ...] = ("bearer", "x-api-key")
-PROVIDER_TARGETS: tuple[str, ...] = ("claude", "codex", "antigravity", "antigravity-app")
+PROVIDER_TARGETS: tuple[str, ...] = ("claude", "codex", "antigravity")
 
 PERMISSION_MODES: tuple[str, ...] = ("default", "acceptEdits", "plan", "bypassPermissions")
 WIRE_PROTOCOLS: tuple[str, ...] = ("genai", "openai")
@@ -125,20 +125,6 @@ def validate_provider_target(target: str) -> str:
     return cleaned
 
 
-_ANTIGRAVITY_PERMISSION_ALIASES: dict[str, str] = {
-    "": "",
-    "inherit": "",
-    "none": "",
-    "default": "",
-    "accept-edits": "accept-edits",
-    "acceptedits": "accept-edits",
-    "accept_edits": "accept-edits",
-    "auto": "auto",
-    "plan": "plan",
-    "bypass": "bypass",
-    "yolo": "bypass",
-}
-
 _CODEX_PERMISSION_ALIASES: dict[str, str] = {
     "": "",
     "inherit": "",
@@ -162,19 +148,12 @@ _CODEX_PERMISSION_ALIASES: dict[str, str] = {
 def validate_permission_mode(mode: str, target: str = "claude") -> str:
     """Normalize a permission mode for the provider's target; '' means inherit."""
     key = (mode or "").strip().lower()
-    if target == "antigravity-app":
+    if target == "antigravity":
         if key not in ("", "inherit", "none", "default"):
             raise ConfigError(
                 "The Antigravity desktop app has no launch permission mode; use inherit."
             )
         return ""
-    if target == "antigravity":
-        if key not in _ANTIGRAVITY_PERMISSION_ALIASES:
-            raise ConfigError(
-                "Antigravity permission mode must be one of: inherit, accept-edits, "
-                "auto, plan, bypass."
-            )
-        return _ANTIGRAVITY_PERMISSION_ALIASES[key]
     if target == "codex":
         if key not in _CODEX_PERMISSION_ALIASES:
             raise ConfigError(
@@ -222,7 +201,7 @@ class ProviderConfig:
         if self.wire_protocol not in WIRE_PROTOCOLS:
             raise ConfigError(f"Wire protocol must be one of {WIRE_PROTOCOLS}.")
         self.gateway_headers = (self.gateway_headers or "").strip()
-        if self.target in ("codex", "antigravity", "antigravity-app") and self.auth_mode != "bearer":
+        if self.target in ("codex", "antigravity") and self.auth_mode != "bearer":
             raise ConfigError(
                 f"{self.target.title()} providers must use auth_mode='bearer'."
             )
@@ -451,7 +430,11 @@ def _provider_from_dict(pid: str, raw: dict[str, Any]) -> ProviderConfig:
         auth_env=str(raw.get("auth_env") or ""),
         models_endpoint=str(raw.get("models_endpoint") or "/v1/models"),
         default_model=str(raw.get("default_model") or ""),
-        target=str(raw.get("target") or "claude"),
+        target=(
+            "antigravity"
+            if str(raw.get("target") or "") == "antigravity-app"
+            else str(raw.get("target") or "claude")
+        ),
         wire_protocol=str(raw.get("wire_protocol") or "genai"),
         gateway_headers=str(raw.get("gateway_headers") or ""),
         permission_mode=str(raw.get("permission_mode") or ""),

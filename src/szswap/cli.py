@@ -37,7 +37,6 @@ from szswap.engine import (
     apply_hotswap,
     get_status,
     restore_anthropic,
-    run_antigravity_app,
     run_antigravity_isolated,
     run_codex_isolated,
     run_isolated,
@@ -73,8 +72,6 @@ def _cmd_ui(mode: str = "home") -> int:
             return run_codex_isolated(provider, cwd=result.cwd)
         if provider.target == "antigravity":
             return run_antigravity_isolated(provider, cwd=result.cwd)
-        if provider.target == "antigravity-app":
-            return run_antigravity_app(provider, cwd=result.cwd)
         return run_isolated(provider, cfg, cwd=result.cwd)
     return 0
 
@@ -87,9 +84,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if provider.target == "codex":
         return run_codex_isolated(provider, cwd=cwd, codex_args=forwarded)
     if provider.target == "antigravity":
-        return run_antigravity_isolated(provider, cwd=cwd, agy_args=forwarded)
-    if provider.target == "antigravity-app":
-        return run_antigravity_app(provider, cwd=cwd, app_args=forwarded)
+        return run_antigravity_isolated(provider, cwd=cwd, app_args=forwarded)
     return run_isolated(provider, cfg, cwd=cwd, claude_args=forwarded)
 
 
@@ -157,7 +152,7 @@ def _cmd_status() -> int:
 def _cmd_fetch(args: argparse.Namespace) -> int:
     cfg = load_config()
     provider = _require_provider(cfg, args.provider)
-    if provider.target in ("antigravity", "antigravity-app"):
+    if provider.target == "antigravity":
         token = resolve_env_var(provider.auth_env) or ""
         result = fetch_gemini_models(provider.base_url, token)
     else:
@@ -245,8 +240,8 @@ def _cmd_account(args: argparse.Namespace) -> int:
             )
         elif args.target == "antigravity":
             print(
-                "Antigravity CLI will open. Use /login with the other Google account, "
-                "then exit; the new login is saved afterwards.",
+                "Your browser will open for Antigravity sign-in. Finish there and "
+                "return; the new login is saved afterwards.",
                 file=sys.stderr,
             )
         else:

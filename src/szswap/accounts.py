@@ -962,7 +962,7 @@ def _antigravity_login_payload() -> _Payload:
     for name in _ANTIGRAVITY_OVERRIDE_ENV:
         env.pop(name, None)
     try:
-        subprocess.run([binary], env=env, check=False)
+        subprocess.run([binary, "login"], env=env, check=False)
     except OSError as exc:
         raise AccountError(f"Could not run '{binary}': {exc}") from exc
     return _capture_current(TARGET_ANTIGRAVITY)

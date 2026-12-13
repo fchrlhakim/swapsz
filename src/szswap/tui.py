@@ -54,7 +54,6 @@ from szswap.engine import (
     RuntimeStatus,
     apply_hotswap,
     get_status,
-    list_antigravity_models,
     list_codex_models,
     restore_anthropic,
 )
@@ -84,21 +83,12 @@ PERMISSION_MODE_OPTIONS: list[tuple[str, str]] = [
 PROVIDER_TARGET_OPTIONS: list[tuple[str, str]] = [
     ("Claude Code", "claude"),
     ("Codex", "codex"),
-    ("Antigravity CLI", "antigravity"),
-    ("Antigravity App", "antigravity-app"),
+    ("Antigravity", "antigravity"),
 ]
 
 WIRE_PROTOCOL_OPTIONS: list[tuple[str, str]] = [
     ("genai (Gemini API)", "genai"),
     ("openai (Chat Completions)", "openai"),
-]
-
-ANTIGRAVITY_PERMISSION_MODE_OPTIONS: list[tuple[str, str]] = [
-    ("Inherit (agy defaults)", "inherit"),
-    ("accept-edits", "accept-edits"),
-    ("auto", "auto"),
-    ("plan", "plan"),
-    ("bypass (dangerous)", "bypass"),
 ]
 
 CODEX_PERMISSION_MODE_OPTIONS: list[tuple[str, str]] = [
@@ -342,8 +332,6 @@ class ProviderListItem(ListItem):
             if provider.target == "codex"
             else "  [bold #A78BFA]antigravity[/]"
             if provider.target == "antigravity"
-            else "  [bold #A78BFA]app[/]"
-            if provider.target == "antigravity-app"
             else ""
         )
         line1 = (
@@ -1088,9 +1076,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         self._overrides: dict[str, str] = dict(existing.model_overrides) if existing else {}
         self._custom_claude_models: list[str] = []
         self._custom_codex_models: list[str] = []
-        self._custom_antigravity_models: list[str] = []
         self._codex_slots: list[tuple[str, str]] | None = None
-        self._antigravity_slots: list[tuple[str, str]] | None = None
         self._current_target = existing.target if existing else "claude"
         self._perm_by_target: dict[str, str] = {"claude": "", "codex": "", "antigravity": ""}
         if existing is not None:
@@ -1420,9 +1406,6 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
     def _is_antigravity_target(self) -> bool:
         return str(self.query_one("#sel-target", Select).value) == "antigravity"
 
-    def _is_app_target(self) -> bool:
-        return str(self.query_one("#sel-target", Select).value) == "antigravity-app"
-
     def _apply_target_mode(self, target: str) -> None:
         """Swap labels, permission options and the mapping table for the target."""
         is_codex = target == "codex"
@@ -1433,24 +1416,21 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         self._current_target = target
 
         is_antigravity = target == "antigravity"
-        is_app = target == "antigravity-app"
-        self.query_one("#lbl-wire-protocol", Label).display = is_app
-        self.query_one("#sel-wire-protocol", Select).display = is_app
-        self.query_one("#lbl-gateway-headers", Label).display = is_app
-        self.query_one("#inp-gateway-headers", Input).display = is_app
-        self.query_one("#lbl-permission-mode", Label).display = not is_app
-        self.query_one("#sel-permission-mode", Select).display = not is_app
+        self.query_one("#lbl-wire-protocol", Label).display = is_antigravity
+        self.query_one("#sel-wire-protocol", Select).display = is_antigravity
+        self.query_one("#lbl-gateway-headers", Label).display = is_antigravity
+        self.query_one("#inp-gateway-headers", Input).display = is_antigravity
+        self.query_one("#lbl-permission-mode", Label).display = not is_antigravity
+        self.query_one("#sel-permission-mode", Select).display = not is_antigravity
 
         permission = self.query_one("#sel-permission-mode", Select)
         if is_codex:
             permission.set_options(CODEX_PERMISSION_MODE_OPTIONS)
         elif is_antigravity:
-            permission.set_options(ANTIGRAVITY_PERMISSION_MODE_OPTIONS)
-        elif is_app:
             permission.set_options([("Inherit (app settings)", "inherit")])
         else:
             permission.set_options(PERMISSION_MODE_OPTIONS)
-        permission.value = self._perm_by_target[target] or "inherit"
+        permission.value = self._perm_by_target.get(target, "") or "inherit"
 
         if is_codex:
             label_text, placeholder, auth_placeholder = (
@@ -1459,12 +1439,6 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
                 "SZ_CODEX_API_KEY",
             )
         elif is_antigravity:
-            label_text, placeholder, auth_placeholder = (
-                "Default Antigravity Model (optional)",
-                "gemini-4-hydrogen-high",
-                "GEMINI_API_KEY",
-            )
-        elif is_app:
             label_text, placeholder, auth_placeholder = (
                 "Default App Model (optional)",
                 "gemini-4-hydrogen-high",
@@ -1486,10 +1460,6 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             subtitle = "Click or Enter a Codex model row"
             add_label = "+ Codex Model"
         elif is_antigravity:
-            panel.border_title = "Model Mapping (Antigravity \u2192 Provider)"
-            subtitle = "Click or Enter an Antigravity model row"
-            add_label = "+ Antigravity Model"
-        elif is_app:
             panel.border_title = "Gateway Models"
             subtitle = "Fetch, then select the default"
             add_label = "+ Gateway Model"
@@ -1507,24 +1477,6 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         rows = list(dict.fromkeys(self._cached_models))
         if current and current not in rows:
             rows.insert(0, current)
-        return rows
-
-    def _get_antigravity_rows(self) -> list[tuple[str, str]]:
-        if self._antigravity_slots is None:
-            try:
-                self._antigravity_slots = list_antigravity_models()
-            except Exception:  # pragma: no cover - defensive
-                self._antigravity_slots = []
-        rows: list[tuple[str, str]] = []
-        seen: set[str] = set()
-        for model_id, label in self._antigravity_slots or []:
-            if model_id not in seen:
-                rows.append((model_id, label))
-                seen.add(model_id)
-        for model_id in list(self._overrides) + self._custom_antigravity_models:
-            if model_id not in seen:
-                rows.append((model_id, f"{model_id} (custom)"))
-                seen.add(model_id)
         return rows
 
     def _get_codex_rows(self) -> list[tuple[str, str]]:
@@ -1566,7 +1518,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         self._row_model_ids = []
         target_row: int | None = None
 
-        if self._is_app_target():
+        if self._is_antigravity_target():
             table.add_columns("Gateway Model", "Default")
             current = self.query_one("#inp-default-model", Input).value.strip()
             rows = self._get_app_rows()
@@ -1586,20 +1538,15 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
                 self._row_model_ids.append(model)
                 if select_model_id is not None and model == select_model_id:
                     target_row = idx
-        elif self._is_codex_target() or self._is_antigravity_target():
-            if self._is_codex_target():
-                table.add_columns("Codex Model", "Provider Model")
-                rows = self._get_codex_rows()
-            else:
-                table.add_columns("Antigravity Model", "Provider Model")
-                rows = self._get_antigravity_rows()
+        elif self._is_codex_target():
+            table.add_columns("Codex Model", "Provider Model")
+            rows = self._get_codex_rows()
             if not rows:
-                hint = (
-                    "No Codex models found \u2014 use + Codex Model"
-                    if self._is_codex_target()
-                    else "No Antigravity models found \u2014 use + Antigravity Model"
+                table.add_row(
+                    Text("No Codex models found \u2014 use + Codex Model", style="#64748B"),
+                    Text("—", style="#475569"),
+                    key="__empty__",
                 )
-                table.add_row(Text(hint, style="#64748B"), Text("—", style="#475569"), key="__empty__")
             for idx, (slug, name) in enumerate(rows):
                 mapped = self._overrides.get(slug, "")
                 target_cell = (
@@ -1666,7 +1613,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         model_id = str(event.row_key.value) if event.row_key is not None else self._selected_claude_model_id()
         if not model_id or model_id == "__empty__":
             return
-        if self._is_app_target():
+        if self._is_antigravity_target():
             self.query_one("#inp-default-model", Input).value = model_id
             self._rebuild_mappings_table(select_model_id=model_id)
             return
@@ -1678,7 +1625,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         if not model_id:
             self.notify("Select a model row first.", severity="warning")
             return
-        if self._is_app_target():
+        if self._is_antigravity_target():
             self.query_one("#inp-default-model", Input).value = model_id
             self._rebuild_mappings_table(select_model_id=model_id)
             return
@@ -1686,7 +1633,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
 
     @on(Button.Pressed, "#btn-clear-mapping")
     def _on_clear_mapping_clicked(self) -> None:
-        if self._is_app_target():
+        if self._is_antigravity_target():
             self.query_one("#inp-default-model", Input).value = ""
             self._rebuild_mappings_table()
             return
@@ -1700,26 +1647,22 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
     def _on_add_claude_model_clicked(self) -> None:
         codex = self._is_codex_target()
         antigravity = self._is_antigravity_target()
-        app_target = self._is_app_target()
 
         def _on_added(model_id: str | None) -> None:
             if not model_id:
                 return
-            if app_target:
+            if antigravity:
                 if model_id not in self._cached_models:
                     self._cached_models.append(model_id)
                 self.query_one("#inp-default-model", Input).value = model_id
             elif codex:
                 if model_id not in self._custom_codex_models:
                     self._custom_codex_models.append(model_id)
-            elif antigravity:
-                if model_id not in self._custom_antigravity_models:
-                    self._custom_antigravity_models.append(model_id)
             elif model_id not in self._custom_claude_models:
                 self._custom_claude_models.append(model_id)
             self._rebuild_mappings_table(select_model_id=model_id)
 
-        if app_target:
+        if antigravity:
             modal = AddClaudeModelModal(
                 title="Add Gateway Model ID",
                 placeholder="e.g. gemini-4-hydrogen-high",
@@ -1766,7 +1709,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
 
         status_lbl.update("Fetching models...")
         try:
-            if str(self.query_one("#sel-target", Select).value) in ("antigravity", "antigravity-app"):
+            if str(self.query_one("#sel-target", Select).value) == "antigravity":
                 token = typed_key or resolve_env_var(auth_env) or ""
                 result = await fetch_gemini_models_async(base_url, token)
             else:
@@ -1787,6 +1730,9 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
 
         self._cached_models = list(result.models)
         status_lbl.update(f"Fetched {len(result.models)} models from {result.endpoint_used}")
+        if self._is_antigravity_target():
+            current = self.query_one("#inp-default-model", Input).value.strip()
+            self._rebuild_mappings_table(select_model_id=current or None)
 
     @on(Button.Pressed, "#btn-save")
     def _on_save_clicked(self) -> None:
@@ -1814,7 +1760,9 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             default_model = self.query_one("#inp-default-model", Input).value.strip()
             selected_mode = str(self.query_one("#sel-permission-mode", Select).value)
             permission_mode = "" if selected_mode == "inherit" else selected_mode
-            if target in ("codex", "antigravity", "antigravity-app") and not default_model:
+            if target == "antigravity":
+                permission_mode = ""
+            if target in ("codex", "antigravity") and not default_model:
                 raise ConfigError(
                     f"{target.title()} providers need a default model (the provider model id)."
                 )
@@ -2498,7 +2446,7 @@ class SzSwapApp(App[LaunchRequest | None]):
     @work(exclusive=True)
     async def _fetch_selected_provider(self, provider: ProviderConfig) -> None:
         try:
-            if provider.target in ("antigravity", "antigravity-app"):
+            if provider.target == "antigravity":
                 token = resolve_env_var(provider.auth_env) or ""
                 result = await fetch_gemini_models_async(provider.base_url, token)
             else:

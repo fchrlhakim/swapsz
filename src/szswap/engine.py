@@ -711,190 +711,6 @@ def run_codex_isolated(
 
 
 # ---------------------------------------------------------------------------
-# Antigravity providers: agy with a per-run --settings file
-# ---------------------------------------------------------------------------
-
-
-_ANTIGRAVITY_PERMISSION_FLAGS: dict[str, list[str]] = {
-    "accept-edits": ["--mode", "accept-edits"],
-    "auto": ["--mode", "auto"],
-    "plan": ["--mode", "plan"],
-    "bypass": ["--dangerously-skip-permissions"],
-}
-
-_ANTIGRAVITY_PERMISSION_OWNER_FLAGS: dict[str, tuple[str, ...]] = {
-    "accept-edits": ("--mode",),
-    "auto": ("--mode",),
-    "plan": ("--mode",),
-    "bypass": ("--dangerously-skip-permissions",),
-}
-
-
-def _resolve_agy_executable() -> str:
-    for candidate in ("agy", "agy.exe"):
-        found = shutil.which(candidate)
-        if found:
-            return found
-    raise EngineError("Could not locate the 'agy' (Antigravity CLI) executable on PATH.")
-
-
-def list_antigravity_models() -> list[tuple[str, str]]:
-    """(id, label) from ``agy models``; [] when the CLI or login is unavailable."""
-    try:
-        binary = _resolve_agy_executable()
-    except EngineError:
-        return []
-    try:
-        result = subprocess.run(
-            [binary, "models"],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    if result.returncode != 0:
-        return []
-    rows: list[tuple[str, str]] = []
-    for line in result.stdout.splitlines():
-        parts = line.split("\t")
-        if len(parts) < 2:
-            continue
-        model_id, label = parts[0].strip(), parts[1].strip()
-        if model_id:
-            rows.append((model_id, label or model_id))
-    return rows
-
-
-def _antigravity_settings(provider: ProviderConfig) -> dict[str, Any]:
-    custom: dict[str, Any] = {}
-    for slot, model in provider.model_overrides.items():
-        custom[slot] = {
-            "modelName": f"gemini-api:///models/{model}",
-            "label": slot,
-        }
-    if provider.default_model and provider.default_model not in custom:
-        custom[provider.default_model] = {
-            "modelName": f"gemini-api:///models/{provider.default_model}",
-            "label": provider.default_model,
-        }
-    settings: dict[str, Any] = {"modelProvider": "gemini"}
-    if provider.default_model:
-        settings["model"] = provider.default_model
-    if custom:
-        settings["customModelsConfig"] = {"customModels": custom}
-    return settings
-
-
-def write_antigravity_settings(provider: ProviderConfig, profile_dir: Path) -> Path:
-    profile_dir.mkdir(parents=True, exist_ok=True)
-    path = profile_dir / "settings.json"
-    rendered = json.dumps(_antigravity_settings(provider), indent=2) + "\n"
-    tmp_path: str | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=profile_dir,
-            prefix=".settings.",
-            suffix=".tmp",
-            delete=False,
-        ) as handle:
-            tmp_path = handle.name
-            handle.write(rendered)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_path, path)
-        tmp_path = None
-    finally:
-        if tmp_path is not None:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
-    return path
-
-
-def build_antigravity_launch_spec(
-    provider: ProviderConfig,
-    cwd: Path | None = None,
-    agy_args: list[str] | None = None,
-    szswap_dir: Path | None = None,
-) -> LaunchSpec:
-    """Launch Antigravity CLI with an API-key gateway and a private settings file.
-
-    The user's ``~/.gemini/antigravity-cli/settings.json`` is never read or written.
-    """
-    if provider.target != "antigravity":
-        raise EngineError(f"Provider '{provider.id}' does not target Antigravity.")
-    if provider.auth_mode != "bearer":
-        raise EngineError("Antigravity providers must use auth mode 'bearer'.")
-    if not provider.default_model:
-        raise EngineError(
-            f"Provider '{provider.id}' needs a default Antigravity model."
-        )
-    token = _require_token(provider)
-
-    launch_cwd = cwd if cwd is not None else Path.cwd()
-    if not launch_cwd.is_dir():
-        raise EngineError(f"Working directory '{launch_cwd}' does not exist or is not a directory.")
-
-    sdir = szswap_dir if szswap_dir is not None else get_szswap_dir()
-    profile_dir = sdir / "profiles" / "antigravity" / provider.id
-    settings_path = write_antigravity_settings(provider, profile_dir)
-
-    child_env = dict(os.environ)
-    for name in (
-        "GEMINI_API_KEY",
-        "GOOGLE_GEMINI_BASE_URL",
-        "GOOGLE_API_KEY",
-    ):
-        child_env.pop(name, None)
-    child_env["GEMINI_API_KEY"] = token
-    child_env["GOOGLE_GEMINI_BASE_URL"] = provider.base_url.rstrip("/")
-
-    binary = _resolve_agy_executable()
-    extra_args = list(agy_args) if agy_args else []
-    if _has_cli_flag(extra_args, "--settings"):
-        raise EngineError(
-            "Do not pass --settings yourself; szswap supplies it for the provider."
-        )
-    command = [binary, "--settings", str(settings_path)]
-
-    flags = _ANTIGRAVITY_PERMISSION_FLAGS.get(provider.permission_mode, [])
-    if flags:
-        owners = _ANTIGRAVITY_PERMISSION_OWNER_FLAGS.get(provider.permission_mode, ())
-        if not any(_has_cli_flag(extra_args, flag) for flag in owners):
-            command.extend(flags)
-    command.extend(extra_args)
-
-    return LaunchSpec(
-        command=command,
-        env=child_env,
-        profile_dir=profile_dir,
-        cwd=launch_cwd,
-    )
-
-
-def run_antigravity_isolated(
-    provider: ProviderConfig,
-    cwd: Path | None = None,
-    agy_args: list[str] | None = None,
-) -> int:
-    spec = build_antigravity_launch_spec(provider, cwd=cwd, agy_args=agy_args)
-    try:
-        completed = subprocess.run(spec.command, env=spec.env, cwd=spec.cwd)
-    except OSError as exc:
-        raise EngineError(f"Failed to launch '{spec.command[0]}': {exc}") from exc
-    return completed.returncode
-
-
-# ---------------------------------------------------------------------------
 # Antigravity desktop app: enterprise-gateway env, no files touched
 # ---------------------------------------------------------------------------
 
@@ -915,17 +731,17 @@ def _resolve_antigravity_app() -> str:
     )
 
 
-def build_antigravity_app_launch_spec(
+def build_antigravity_launch_spec(
     provider: ProviderConfig,
     cwd: Path | None = None,
     app_args: list[str] | None = None,
     szswap_dir: Path | None = None,
 ) -> LaunchSpec:
     """Launch Antigravity.app against an enterprise gateway via env only."""
-    if provider.target != "antigravity-app":
-        raise EngineError(f"Provider '{provider.id}' does not target the Antigravity app.")
+    if provider.target != "antigravity":
+        raise EngineError(f"Provider '{provider.id}' does not target Antigravity.")
     if provider.auth_mode != "bearer":
-        raise EngineError("Antigravity app providers must use auth mode 'bearer'.")
+        raise EngineError("Antigravity providers must use auth mode 'bearer'.")
     if not provider.default_model:
         raise EngineError(f"Provider '{provider.id}' needs a default model.")
     token = _require_token(provider)
@@ -940,7 +756,7 @@ def build_antigravity_app_launch_spec(
         raise EngineError(f"Working directory '{launch_cwd}' does not exist or is not a directory.")
 
     sdir = szswap_dir if szswap_dir is not None else get_szswap_dir()
-    profile_dir = sdir / "profiles" / "antigravity-app" / provider.id
+    profile_dir = sdir / "profiles" / "antigravity" / provider.id
 
     models: list[str] = [provider.default_model]
     for model in list(provider.cached_models) + list(provider.model_overrides.values()):
@@ -970,7 +786,7 @@ def build_antigravity_app_launch_spec(
     )
 
 
-def run_antigravity_app(
+def run_antigravity_isolated(
     provider: ProviderConfig,
     cwd: Path | None = None,
     app_args: list[str] | None = None,

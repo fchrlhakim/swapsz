@@ -561,8 +561,8 @@ class AccountsScreen(Screen[None]):
             )
         elif target == TARGET_ANTIGRAVITY:
             notice = (
-                "Antigravity CLI will open. Use /login with the other Google account, "
-                "then exit."
+                "Your browser will open for Antigravity sign-in. Finish there and "
+                "return."
             )
         else:
             notice = (
