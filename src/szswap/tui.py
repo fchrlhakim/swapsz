@@ -54,6 +54,7 @@ from szswap.engine import (
     RuntimeStatus,
     apply_hotswap,
     get_status,
+    list_antigravity_models,
     list_codex_models,
     restore_anthropic,
 )
@@ -1076,7 +1077,9 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         self._overrides: dict[str, str] = dict(existing.model_overrides) if existing else {}
         self._custom_claude_models: list[str] = []
         self._custom_codex_models: list[str] = []
+        self._custom_antigravity_models: list[str] = []
         self._codex_slots: list[tuple[str, str]] | None = None
+        self._antigravity_slots: list[tuple[str, str]] | None = None
         self._current_target = existing.target if existing else "claude"
         self._perm_by_target: dict[str, str] = {"claude": "", "codex": "", "antigravity": ""}
         if existing is not None:
@@ -1460,9 +1463,9 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             subtitle = "Click or Enter a Codex model row"
             add_label = "+ Codex Model"
         elif is_antigravity:
-            panel.border_title = "Gateway Models"
-            subtitle = "Fetch, then select the default"
-            add_label = "+ Gateway Model"
+            panel.border_title = "Model Mapping (Antigravity \u2192 Gateway)"
+            subtitle = "Click or Enter an Antigravity model row"
+            add_label = "+ Antigravity Model"
         else:
             panel.border_title = "Model Mapping (Claude \u2192 Provider)"
             subtitle = "Click or Enter row to pick"
@@ -1472,11 +1475,19 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         self.query_one("#btn-add-claude-model", Button).label = add_label
         self._rebuild_mappings_table()
 
-    def _get_app_rows(self) -> list[str]:
-        current = self.query_one("#inp-default-model", Input).value.strip()
-        rows = list(dict.fromkeys(self._cached_models))
-        if current and current not in rows:
-            rows.insert(0, current)
+    def _get_antigravity_rows(self) -> list[tuple[str, str]]:
+        if self._antigravity_slots is None:
+            self._antigravity_slots = list_antigravity_models()
+        rows: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for model_id, label in self._antigravity_slots or []:
+            if model_id not in seen:
+                rows.append((model_id, label))
+                seen.add(model_id)
+        for model_id in list(self._overrides) + self._custom_antigravity_models:
+            if model_id not in seen:
+                rows.append((model_id, f"{model_id} (custom)"))
+                seen.add(model_id)
         return rows
 
     def _get_codex_rows(self) -> list[tuple[str, str]]:
@@ -1519,24 +1530,24 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         target_row: int | None = None
 
         if self._is_antigravity_target():
-            table.add_columns("Gateway Model", "Default")
-            current = self.query_one("#inp-default-model", Input).value.strip()
-            rows = self._get_app_rows()
+            table.add_columns("Antigravity Model", "Gateway Model")
+            rows = self._get_antigravity_rows()
             if not rows:
                 table.add_row(
-                    Text("Fetch models to choose one", style="#64748B"),
+                    Text("No Antigravity models found \u2014 use + Antigravity Model", style="#64748B"),
                     Text("—", style="#475569"),
                     key="__empty__",
                 )
-            for idx, model in enumerate(rows):
-                chosen = model == current
-                table.add_row(
-                    Text(model, style="#F8FAFC"),
-                    Text("default" if chosen else "—", style="#4ADE80" if chosen else "#475569"),
-                    key=model,
+            for idx, (slug, name) in enumerate(rows):
+                mapped = self._overrides.get(slug, "")
+                target_cell = (
+                    Text(mapped, style="#A78BFA")
+                    if mapped
+                    else Text("— (not mapped)", style="#475569")
                 )
-                self._row_model_ids.append(model)
-                if select_model_id is not None and model == select_model_id:
+                table.add_row(Text(name, style="#E6EAF2"), target_cell, key=slug)
+                self._row_model_ids.append(slug)
+                if select_model_id is not None and slug == select_model_id:
                     target_row = idx
         elif self._is_codex_target():
             table.add_columns("Codex Model", "Provider Model")
@@ -1613,10 +1624,6 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         model_id = str(event.row_key.value) if event.row_key is not None else self._selected_claude_model_id()
         if not model_id or model_id == "__empty__":
             return
-        if self._is_antigravity_target():
-            self.query_one("#inp-default-model", Input).value = model_id
-            self._rebuild_mappings_table(select_model_id=model_id)
-            return
         self._open_picker_for(model_id)
 
     @on(Button.Pressed, "#btn-pick-model")
@@ -1625,18 +1632,10 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         if not model_id:
             self.notify("Select a model row first.", severity="warning")
             return
-        if self._is_antigravity_target():
-            self.query_one("#inp-default-model", Input).value = model_id
-            self._rebuild_mappings_table(select_model_id=model_id)
-            return
         self._open_picker_for(model_id)
 
     @on(Button.Pressed, "#btn-clear-mapping")
     def _on_clear_mapping_clicked(self) -> None:
-        if self._is_antigravity_target():
-            self.query_one("#inp-default-model", Input).value = ""
-            self._rebuild_mappings_table()
-            return
         model_id = self._selected_claude_model_id()
         if not model_id:
             return
@@ -1652,9 +1651,8 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             if not model_id:
                 return
             if antigravity:
-                if model_id not in self._cached_models:
-                    self._cached_models.append(model_id)
-                self.query_one("#inp-default-model", Input).value = model_id
+                if model_id not in self._custom_antigravity_models:
+                    self._custom_antigravity_models.append(model_id)
             elif codex:
                 if model_id not in self._custom_codex_models:
                     self._custom_codex_models.append(model_id)
@@ -1664,9 +1662,9 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
 
         if antigravity:
             modal = AddClaudeModelModal(
-                title="Add Gateway Model ID",
-                placeholder="e.g. gemini-4-hydrogen-high",
-                noun="gateway model",
+                title="Add Antigravity Model ID",
+                placeholder="e.g. gemini-4-neon-high",
+                noun="Antigravity model",
             )
         elif codex:
             modal = AddClaudeModelModal(
@@ -1730,9 +1728,6 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
 
         self._cached_models = list(result.models)
         status_lbl.update(f"Fetched {len(result.models)} models from {result.endpoint_used}")
-        if self._is_antigravity_target():
-            current = self.query_one("#inp-default-model", Input).value.strip()
-            self._rebuild_mappings_table(select_model_id=current or None)
 
     @on(Button.Pressed, "#btn-save")
     def _on_save_clicked(self) -> None:

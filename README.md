@@ -316,7 +316,12 @@ This is the only Antigravity provider mode; the old `agy` CLI target is gone.
 1. Providers → **+ Add Provider** → **Target: Antigravity**
 2. Gateway origin, paste the key, **Fetch Models**
 3. Set the **Default App Model**, **Wire Protocol**, optional headers
-4. **▶ Launch** or `szswap run agw`
+4. The right-hand table lists the built-in Antigravity models (Gemini 4 Neon,
+   Hydrogen, Carbon, Argon, Flash, …) read from `agy models`. Map each one to a
+   gateway model; the mapped ids, the default and the fetched models make up
+   `AGY_LLM_GATEWAY_MODELS`. Click a row and pick the gateway model, or
+   **+ Antigravity Model** to add a custom id.
+5. **▶ Launch** or `szswap run agw`
 
 **Quit Antigravity.app completely first.** A running Electron instance ignores
 the environment and hands off to itself, so the launch is refused while the app

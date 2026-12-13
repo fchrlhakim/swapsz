@@ -715,6 +715,40 @@ def run_codex_isolated(
 # ---------------------------------------------------------------------------
 
 
+def list_antigravity_models() -> list[tuple[str, str]]:
+    """Built-in Antigravity models (id, label), read from the sign-in helper.
+
+    Read-only: runs ``agy models`` so the editor can offer Neon/Hydrogen/Carbon/…
+    as mapping slots. An empty list means the helper is unavailable and only
+    custom ids can be added.
+    """
+    binary = shutil.which("agy") or shutil.which("agy.exe")
+    if not binary:
+        return []
+    try:
+        result = subprocess.run(
+            [binary, "models"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if result.returncode != 0:
+        return []
+    rows: list[tuple[str, str]] = []
+    for line in result.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        model_id, label = parts[0].strip(), parts[1].strip()
+        if model_id:
+            rows.append((model_id, label or model_id))
+    return rows
+
+
+
 def _resolve_antigravity_app() -> str:
     override = os.environ.get("SZSWAP_ANTIGRAVITY_APP", "").strip()
     if override and Path(override).is_file():

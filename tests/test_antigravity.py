@@ -262,6 +262,14 @@ async def test_editor_uses_app_fields(
     async def fake_fetch(base_url, token, timeout=15.0, client=None):  # type: ignore[no-untyped-def]
         return FetchResult(models=["gw-a", "gw-b"], endpoint_used=base_url, status_code=200)
 
+    monkeypatch.setattr(
+        tui_module,
+        "list_antigravity_models",
+        lambda: [
+            ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+            ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
+        ],
+    )
     monkeypatch.setattr(tui_module, "fetch_gemini_models_async", fake_fetch)
 
     app = SzSwapApp(initial_mode="providers")
@@ -292,7 +300,12 @@ async def test_editor_uses_app_fields(
         table.focus()
         await pilot.press("enter")
         await pilot.pause()
-        assert screen.query_one("#inp-default-model", Input).value == "gw-a"
+
+        picker = app.screen
+        picker.query_one("#inp-model-filter", Input).value = "gw-a"
+        await pilot.pause()
+        await pilot.click("#btn-picker-apply")
+        await pilot.pause()
 
         await pilot.click("#btn-save")
         await pilot.pause()
@@ -301,6 +314,7 @@ async def test_editor_uses_app_fields(
     assert saved.target == "antigravity"
     assert saved.default_model == "gw-a"
     assert saved.permission_mode == ""
+    assert saved.model_overrides == {"gemini-4-neon-high": "gw-a"}
 
 
 def test_run_antigravity_uses_the_spec(
