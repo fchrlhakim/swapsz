@@ -639,3 +639,48 @@ async def test_accounts_screen_switches_login(env: dict[str, Path]) -> None:
         await pilot.pause()
 
     assert json.loads(auth.read_text(encoding="utf-8"))["tokens"]["access_token"] == "token-work"
+
+
+async def test_accounts_screen_embeds_codex_sessions(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import szswap.accounts_tui as acc_tui
+    from szswap.sessions import CodexSession
+    from szswap.tui import SzSwapApp
+
+    session = CodexSession(
+        uuid="01a26f7d-ecc2-79b3-b2b7-cf0a120a3e73",
+        path=env["codex"] / "sessions" / "rollout.jsonl",
+        cwd=str(Path.cwd()),
+        created_at=None,
+        updated_at=1000.0,
+        size=4096,
+        creator_account_id="acc-work",
+        owner_account_id="work",
+        owner_label="work",
+        owner_active=True,
+    )
+    monkeypatch.setattr(acc_tui, "list_codex_sessions", lambda **kwargs: [session])
+    resumed: list[str] = []
+    monkeypatch.setattr(
+        acc_tui, "resume_codex_session", lambda item, **kwargs: resumed.append(item.uuid) or 0
+    )
+
+    app = SzSwapApp(initial_mode="accounts")
+    async with app.run_test(size=(150, 50)) as pilot:
+        await pilot.pause()
+        screen = app.screen
+
+        # Claude accounts have no session panel.
+        assert screen.query_one("#acc-sessions").display is False
+
+        screen.query_one("#sel-account-target", Select).value = "codex"
+        await pilot.pause()
+        assert screen.query_one("#acc-sessions").display is True
+
+        table = screen.query_one("#acc-sessions-table", DataTable)
+        assert table.row_count == 1
+        await pilot.click("#btn-acc-session-resume")
+        await pilot.pause()
+
+    assert resumed == ["01a26f7d-ecc2-79b3-b2b7-cf0a120a3e73"]

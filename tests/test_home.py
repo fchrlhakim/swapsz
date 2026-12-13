@@ -13,7 +13,6 @@ from szswap.accounts import capture_account
 from szswap.accounts_tui import AccountsScreen
 from szswap.cli import build_parser
 from szswap.home_tui import HomeScreen
-from szswap.sessions_tui import SessionsScreen
 from szswap.tui import SzSwapApp
 
 
@@ -75,22 +74,6 @@ async def test_landing_screen_offers_both_modes(env: dict[str, Path]) -> None:
         assert not isinstance(app.screen, HomeScreen)
         assert app.focused is not None
         assert app.focused.id == "provider-list"
-
-
-async def test_landing_offers_codex_sessions(env: dict[str, Path]) -> None:
-    app = SzSwapApp()
-    async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        assert isinstance(app.screen, HomeScreen)
-        assert "Codex" in app.screen._sessions_line
-
-        await pilot.press("s")
-        await pilot.pause()
-        assert isinstance(app.screen, SessionsScreen)
-
-        await pilot.press("escape")
-        await pilot.pause()
-        assert isinstance(app.screen, HomeScreen)
 
 
 async def test_landing_accounts_returns_to_menu(env: dict[str, Path]) -> None:

@@ -7,7 +7,8 @@ Two switchers in one CLI/TUI:
   mode for Claude Code; isolated launch for Codex.
 - **Accounts (Claude Code & Codex)** — save several subscription logins and
   switch between them without logging out.
-- **Codex sessions** — browse rollouts (including other accounts') and resume
+- **Codex sessions inside Accounts** — with the Codex target selected, the
+  Accounts screen lists local rollouts (including other accounts') and resumes
   any of them by UUID.
 
 | What you need | Works with | Section |
@@ -62,7 +63,7 @@ plain CLI; nothing requires hand-editing `~/.claude/settings.json` or
 **Shared**
 
 - **Interactive TUI** (`szswap` / `szswap ui`) with a landing screen to choose
-  **Providers & Mapping**, **Accounts**, or **Codex sessions**.
+  **Providers & Mapping** or **Accounts** (Codex sessions live inside Accounts).
 - **Secrets never land in `config.toml`**: provider API keys pasted in the UI go
   to `~/.szswap/secrets.json` (mode `0600`); the config only stores env var names.
 - **Atomic, owner-only storage** for settings, state, snapshots and keys.
@@ -132,11 +133,11 @@ npm pack                     # szswap-<version>.tgz for the npm/bun wrapper
 Run `szswap`. The landing screen asks which mode you want:
 
 - **Providers & Mapping** — API gateways and Claude model overrides;
-- **Accounts** — which Claude Code / Codex login is active;
-- **Codex sessions** — browse rollouts and resume any UUID.
+- **Accounts** — which Claude Code / Codex login is active, plus the Codex
+  session list.
 
-`p` / `a` / `s` jump straight to a mode, `Esc` on the provider dashboard returns
-to the menu, and `szswap ui --mode providers|accounts|sessions` skips the menu.
+`p` / `a` jump straight to a mode, `Esc` on the provider dashboard returns to the
+menu, and `szswap ui --mode providers|accounts` skips the menu.
 
 ### Claude Code, through a gateway
 
@@ -178,7 +179,7 @@ In the TUI both are under **Accounts** (or press `s` on the provider dashboard).
 
 | Command | Applies to | Description |
 | --- | --- | --- |
-| `szswap` / `szswap ui [--mode home\|providers\|accounts\|sessions]` | both | Launch the TUI, optionally skipping the mode menu |
+| `szswap` / `szswap ui [--mode home\|providers\|accounts]` | both | Launch the TUI, optionally skipping the mode menu |
 | `szswap sessions [--all] [--limit N]` | Codex | List Codex rollouts with owner account and UUID (`--all` = every folder) |
 | `szswap --version` | — | Print the version (useful after an update) |
 
@@ -373,21 +374,22 @@ The `*` in `szswap account list` marks the login that is active right now.
 
 ### Sessions (Codex)
 
-The **Codex sessions** screen (start menu, or `szswap ui --mode sessions`) lists
-local rollouts newest first:
+Inside **Accounts**, selecting the **Codex** target adds a sessions panel under
+the account list, newest first:
 
 | When | Project | Owner | Size | Session |
 | --- | --- | --- | --- | --- |
 | 12-13 20:46 | seeizsolvers | work | 1418K | 01a26f7d-…-cf0a120a3e73 |
 
-- `r` resumes the selected UUID with `codex --no-daemon resume <uuid>` from the
-  session's original folder, using the login that is active now.
-- `s` switches to the account that owns the session first, then resumes.
-- `a` toggles “this folder” ↔ “all folders”; `R` refreshes.
+- **Resume** (`Enter` on a row) runs `codex --no-daemon resume <uuid>` in the
+  session's original folder with the login that is active now.
+- **Switch & Resume** switches to the account that owns the session first.
+- **All folders** toggles between the current directory and every directory.
 
 If the session belongs to another saved account, szswap asks whether to resume
 here (cross-account, by UUID) or switch first. Sessions whose owner is not saved
-are resumed with the current login after a warning.
+are resumed with the current login after a warning. The panel disappears for the
+Claude Code target.
 
 The CLI equivalent prints the same table, so you can resume manually:
 

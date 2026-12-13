@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from pathlib import Path
+
 from textual import events, on
 from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
@@ -22,6 +25,12 @@ from szswap.accounts import (
     list_accounts,
     login_capture,
     remove_account,
+)
+from szswap.sessions import (
+    CodexSession,
+    SessionError,
+    list_codex_sessions,
+    resume_codex_session,
 )
 
 TARGET_OPTIONS: list[tuple[str, str]] = [
@@ -59,6 +68,19 @@ AccountsScreen {
 #acc-note { margin-top: 1; color: #64748B; height: auto; }
 #acc-main { width: 1fr; margin-left: 1; }
 #acc-table { height: 1fr; background: $surface; }
+#acc-sessions {
+    height: 1fr;
+    margin-top: 1;
+    border: round #2A3245;
+    border-title-color: #94A3B8;
+    border-title-style: bold;
+    border-subtitle-color: #64748B;
+    background: $surface;
+    padding: 0 1;
+}
+#acc-sessions-table { height: 1fr; }
+#acc-session-actions { height: auto; padding: 0 1; }
+#acc-session-actions Button { margin-right: 1; }
 #acc-actions { height: 3; padding: 0 2; align: left middle; }
 #acc-actions Button { margin-right: 1; }
 #acc-error { height: auto; padding: 0 2; color: $error; }
@@ -163,6 +185,73 @@ class _ConfirmRemoveModal(ModalScreen[bool]):
         self.dismiss(False)
 
 
+class ResumeChoiceModal(ModalScreen[str | None]):
+    """A session belongs to another saved account: resume here or switch first."""
+
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+
+    DEFAULT_CSS = """
+    ResumeChoiceModal { align: center middle; background: rgba(8, 10, 16, 0.76); }
+    #acc-choice-dialog {
+        width: 68; height: auto; padding: 1 2;
+        border: round $warning; border-title-color: $warning;
+        border-title-style: bold; background: $surface;
+    }
+    #acc-choice-buttons { height: auto; align: right middle; margin-top: 1; }
+    #acc-choice-buttons Button { margin-left: 1; }
+    """
+
+    def __init__(self, session: CodexSession, current_label: str) -> None:
+        super().__init__()
+        self._session = session
+        self._current_label = current_label
+
+    def compose(self) -> ComposeResult:
+        owner = self._session.owner_label or "another account"
+        with Vertical(id="acc-choice-dialog"):
+            yield Static(
+                (
+                    f"This thread was created by [bold #F8FAFC]{owner}[/].\n"
+                    f"Resume it as [bold #38BDF8]{self._current_label}[/] (by UUID), or "
+                    f"switch to {owner} first?\n"
+                    "[#64748B]Codex keeps one conversation per account; resuming across "
+                    "accounts may drop account-bound state.[/]"
+                ),
+                markup=True,
+            )
+            with Horizontal(id="acc-choice-buttons"):
+                yield Button("Resume here", id="btn-acc-ses-here", variant="primary", classes="chip", compact=True)
+                if self._session.owner_account_id:
+                    yield Button(
+                        f"Switch to {owner} & resume",
+                        id="btn-acc-ses-switch",
+                        variant="warning",
+                        classes="chip",
+                        compact=True,
+                    )
+                yield Button("Cancel", id="btn-acc-ses-cancel", classes="chip", compact=True)
+
+    def on_mount(self) -> None:
+        self.query_one("#acc-choice-dialog", Vertical).border_title = "Resume Session"
+        self.query_one("#btn-acc-ses-cancel", Button).focus()
+
+    def on_click(self, event: events.Click) -> None:
+        if event.widget is self:
+            self.dismiss(None)
+
+    @on(Button.Pressed, "#btn-acc-ses-here")
+    def _here(self) -> None:
+        self.dismiss("here")
+
+    @on(Button.Pressed, "#btn-acc-ses-switch")
+    def _switch(self) -> None:
+        self.dismiss("switch")
+
+    @on(Button.Pressed, "#btn-acc-ses-cancel")
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 class AccountsScreen(Screen[None]):
     """Capture the current login and switch between saved ones."""
 
@@ -181,6 +270,9 @@ class AccountsScreen(Screen[None]):
     def __init__(self) -> None:
         super().__init__()
         self._records: list[AccountRecord] = []
+        self._sessions: list[CodexSession] = []
+        self._session_cwd = Path.cwd()
+        self._all_session_folders = False
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="acc-header"):
@@ -204,6 +296,12 @@ class AccountsScreen(Screen[None]):
                 )
             with Vertical(id="acc-main"):
                 yield DataTable(id="acc-table", zebra_stripes=True)
+                with Vertical(id="acc-sessions"):
+                    yield DataTable(id="acc-sessions-table", zebra_stripes=True)
+                    with Horizontal(id="acc-session-actions"):
+                        yield Button("Resume", id="btn-acc-session-resume", variant="primary", classes="chip", compact=True)
+                        yield Button("Switch & Resume", id="btn-acc-session-switch", variant="warning", classes="chip", compact=True)
+                        yield Button("All folders", id="btn-acc-session-folders", classes="chip", compact=True)
         yield Static("", id="acc-error", markup=False)
         with Horizontal(id="acc-actions"):
             yield Button("Add Current Login", id="btn-account-capture", variant="primary", classes="chip", compact=True)
@@ -218,6 +316,12 @@ class AccountsScreen(Screen[None]):
         table = self.query_one("#acc-table", DataTable)
         table.cursor_type = "row"
         table.add_columns("Account", "Email", "Plan", "Status")
+
+        sessions = self.query_one("#acc-sessions-table", DataTable)
+        sessions.cursor_type = "row"
+        sessions.add_columns("When", "Project", "Owner", "Size", "Session")
+        self.query_one("#acc-sessions", Vertical).border_title = "Codex sessions"
+
         self._refresh()
         table.focus()
 
@@ -267,6 +371,142 @@ class AccountsScreen(Screen[None]):
         )
         self.query_one("#btn-account-activate", Button).disabled = not self._records
         self.query_one("#btn-account-remove", Button).disabled = not self._records
+
+        is_codex = target == TARGET_CODEX
+        self.query_one("#acc-sessions", Vertical).display = is_codex
+        if is_codex:
+            self._refresh_sessions()
+        else:
+            self._sessions = []
+
+    # -- sessions --------------------------------------------------------
+
+    def _refresh_sessions(self) -> None:
+        table = self.query_one("#acc-sessions-table", DataTable)
+        table.clear(columns=False)
+        try:
+            self._sessions = list_codex_sessions(
+                cwd=None if self._all_session_folders else self._session_cwd
+            )
+        except SessionError as exc:  # pragma: no cover - defensive
+            self._sessions = []
+            self._set_error(str(exc))
+
+        for session in self._sessions:
+            when = datetime.fromtimestamp(session.updated_at).strftime("%m-%d %H:%M")
+            owner = session.owner_label or (
+                f"other {session.creator_account_id[:8]}" if session.creator_account_id else "unknown"
+            )
+            owner_text = Text(owner, style="#4ADE80" if session.owner_active else "#CBD5E1")
+            if session.owner_active:
+                owner_text.append(" *", style="#4ADE80")
+            table.add_row(
+                Text(when, style="#94A3B8"),
+                Text(session.project, style="#F8FAFC"),
+                owner_text,
+                Text(f"{session.size // 1024}K", style="#64748B"),
+                Text(session.uuid, style="#A78BFA"),
+                key=session.uuid,
+            )
+        if self._sessions:
+            table.move_cursor(row=0)
+
+        panel = self.query_one("#acc-sessions", Vertical)
+        scope = "all folders" if self._all_session_folders else "this folder"
+        panel.border_title = f"Codex sessions \u00b7 {scope}"
+        self.query_one("#btn-acc-session-folders", Button).label = (
+            "This folder" if self._all_session_folders else "All folders"
+        )
+        self.query_one("#btn-acc-session-resume", Button).disabled = not self._sessions
+        self.query_one("#btn-acc-session-switch", Button).disabled = not self._sessions
+
+    def _selected_session(self) -> CodexSession | None:
+        table = self.query_one("#acc-sessions-table", DataTable)
+        if not self._sessions or table.cursor_row is None:
+            return None
+        row = table.cursor_row
+        if 0 <= row < len(self._sessions):
+            return self._sessions[row]
+        return None
+
+    def _session_current_label(self) -> str:
+        for record in self._records:
+            if record.active:
+                return record.label
+        return "the current login"
+
+    def _run_session(self, session: CodexSession) -> None:
+        notice = (
+            f"Resuming {session.uuid} in {session.cwd or '(unknown folder)'} "
+            f"as {self._session_current_label()} (no daemon)."
+        )
+        try:
+            if getattr(self.app, "is_headless", False):
+                resume_codex_session(session)
+            else:
+                with self.app.suspend():
+                    print(notice)
+                    resume_codex_session(session)
+        except (SessionError, OSError) as exc:
+            self._set_error(f"Resume failed: {exc}")
+            self.notify(f"Resume failed: {exc}", severity="error")
+            return
+        self._set_error("")
+        self._refresh_sessions()
+        self.notify(f"Resumed session {session.uuid}.")
+
+    @on(DataTable.RowSelected, "#acc-sessions-table")
+    def _on_session_selected(self) -> None:
+        self.action_resume_session()
+
+    @on(Button.Pressed, "#btn-acc-session-resume")
+    def action_resume_session(self) -> None:
+        session = self._selected_session()
+        if session is None:
+            self.notify("Select a session first.", severity="warning")
+            return
+
+        if session.owner_active or not session.owner_account_id:
+            if not session.owner_active and session.creator_account_id:
+                self.notify(
+                    "Owner is not a saved account; resuming with the current login.",
+                    severity="warning",
+                )
+            self._run_session(session)
+            return
+
+        def _chosen(choice: str | None) -> None:
+            if choice == "here":
+                self._run_session(session)
+            elif choice == "switch":
+                self.action_switch_and_resume()
+
+        self.app.push_screen(
+            ResumeChoiceModal(session, self._session_current_label()), _chosen
+        )
+
+    @on(Button.Pressed, "#btn-acc-session-switch")
+    def action_switch_and_resume(self) -> None:
+        session = self._selected_session()
+        if session is None:
+            self.notify("Select a session first.", severity="warning")
+            return
+        if not session.owner_account_id:
+            self.notify("The session's account is not saved in szswap.", severity="warning")
+            return
+        try:
+            activate_account(TARGET_CODEX, session.owner_account_id)
+        except (AccountError, OSError) as exc:
+            self._set_error(f"Switch failed: {exc}")
+            self.notify(f"Switch failed: {exc}", severity="error")
+            return
+        self._refresh()
+        self._run_session(session)
+
+    @on(Button.Pressed, "#btn-acc-session-folders")
+    def action_toggle_session_folders(self) -> None:
+        self._all_session_folders = not self._all_session_folders
+        self._refresh_sessions()
 
     # -- actions ---------------------------------------------------------
 

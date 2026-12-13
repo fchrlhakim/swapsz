@@ -343,9 +343,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ui = sub.add_parser("ui", help="Launch the interactive TUI (default)")
     p_ui.add_argument(
         "--mode",
-        choices=["home", "providers", "accounts", "sessions"],
+        choices=["home", "providers", "accounts"],
         default="home",
-        help="Start view: the mode menu (default), providers, accounts, or Codex sessions",
+        help="Start view: the mode menu (default), providers, or accounts",
     )
 
     p_run = sub.add_parser(

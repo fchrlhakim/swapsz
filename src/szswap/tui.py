@@ -57,7 +57,6 @@ from szswap.engine import (
     restore_anthropic,
 )
 from szswap.fetcher import FetchError, FetchResult, fetch_models_async
-from szswap.sessions_tui import SessionsScreen
 from szswap.home_tui import HomeScreen
 
 FetchFn = Callable[..., Awaitable[FetchResult]]
@@ -1825,10 +1824,8 @@ class SzSwapApp(App[LaunchRequest | None]):
         initial_mode: str = "home",
     ) -> None:
         super().__init__()
-        if initial_mode not in ("home", "providers", "accounts", "sessions"):
-            raise ValueError(
-                "initial_mode must be 'home', 'providers', 'accounts', or 'sessions'."
-            )
+        if initial_mode not in ("home", "providers", "accounts"):
+            raise ValueError("initial_mode must be 'home', 'providers', or 'accounts'.")
         self.register_theme(SZSWAP_THEME)
         self.theme = "szswap"
         self._fetch_fn: FetchFn = fetch_fn or fetch_models_async
@@ -1888,8 +1885,6 @@ class SzSwapApp(App[LaunchRequest | None]):
             self.show_home()
         elif self._initial_mode == "accounts":
             self.push_screen(AccountsScreen(), lambda _result: self._refresh_all())
-        elif self._initial_mode == "sessions":
-            self.push_screen(SessionsScreen(Path.cwd()))
 
     def action_home(self) -> None:
         self.show_home()

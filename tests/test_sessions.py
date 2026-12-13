@@ -9,14 +9,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from textual.widgets import DataTable
-
 from szswap import accounts, sessions
 from szswap.accounts import capture_account
 from szswap.cli import main
 from szswap.sessions import SessionError, list_codex_sessions, resume_codex_session
-from szswap.sessions_tui import SessionsScreen
-from szswap.tui import SzSwapApp
 
 
 def _jwt(claims: dict) -> str:
@@ -160,31 +156,3 @@ def test_cli_sessions_lists_uuids(
     output = capsys.readouterr().out
     assert UUID_WORK in output
     assert "seeizsolvers" in output or Path.cwd().name in output
-
-
-async def test_sessions_screen_resumes_selected_row(
-    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _write_session(env["home"], UUID_WORK, str(Path.cwd()), "acc-work", 1000.0)
-    (env["home"] / "auth.json").write_text(_codex_auth("me@work.dev", "acc-work"), encoding="utf-8")
-    capture_account("codex", "work")
-
-    resumed: list[str] = []
-
-    def fake_resume(session, **kwargs):  # type: ignore[no-untyped-def]
-        resumed.append(session.uuid)
-        return 0
-
-    monkeypatch.setattr("szswap.sessions_tui.resume_codex_session", fake_resume)
-
-    app = SzSwapApp(initial_mode="sessions")
-    async with app.run_test(size=(140, 44)) as pilot:
-        await pilot.pause()
-        assert isinstance(app.screen, SessionsScreen)
-        table = app.screen.query_one("#ses-table", DataTable)
-        assert table.row_count == 1
-
-        await pilot.press("r")
-        await pilot.pause()
-
-    assert resumed == [UUID_WORK]

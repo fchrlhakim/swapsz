@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 
 from textual import events, on
 from textual.app import ComposeResult
@@ -17,8 +16,6 @@ from szswap.accounts import TARGET_CLAUDE, TARGET_CODEX, TARGET_LABELS, active_a
 from szswap.accounts_tui import AccountsScreen
 from szswap.config import AppConfig
 from szswap.engine import get_status
-from szswap.sessions import SessionError, list_codex_sessions
-from szswap.sessions_tui import SessionsScreen
 
 
 @dataclass(frozen=True)
@@ -27,7 +24,6 @@ class ModeSummary:
 
     providers: str
     accounts: str
-    sessions: str = ""
 
 
 class _ModeItem(ListItem):
@@ -62,7 +58,6 @@ class HomeScreen(Screen[None]):
     BINDINGS = [
         Binding("p", "providers", "Providers"),
         Binding("a", "accounts", "Accounts"),
-        Binding("s", "sessions", "Sessions"),
         Binding("escape", "back", "Back"),
     ]
 
@@ -106,7 +101,6 @@ class HomeScreen(Screen[None]):
         self._summary_fn = summary_fn
         self._providers_line = ""
         self._accounts_line = ""
-        self._sessions_line = ""
 
     # -- status ----------------------------------------------------------
 
@@ -130,26 +124,11 @@ class HomeScreen(Screen[None]):
                 else f"{TARGET_LABELS[target]}: —"
             )
 
-        try:
-            sessions = list_codex_sessions(limit=500)
-        except SessionError:
-            sessions = []
-        here = sum(1 for item in sessions if item.cwd == str(Path.cwd()))
-        sessions_line = (
-            f"{here} in this folder · {len(sessions)} recent"
-            if sessions
-            else "no Codex sessions found"
-        )
-        return ModeSummary(
-            providers=providers,
-            accounts=" · ".join(parts),
-            sessions=sessions_line,
-        )
+        return ModeSummary(providers=providers, accounts=" · ".join(parts))
 
     def _apply_summary(self, summary: ModeSummary) -> None:
         self._providers_line = summary.providers
         self._accounts_line = summary.accounts
-        self._sessions_line = summary.sessions
 
     def _rebuild(self) -> None:
         summary = self._compute_summary()
@@ -163,9 +142,6 @@ class HomeScreen(Screen[None]):
         list_view.append(
             _ModeItem("accounts", "Accounts", summary.accounts)
         )
-        list_view.append(
-            _ModeItem("sessions", "Codex sessions", summary.sessions)
-        )
         list_view.index = highlighted if highlighted is not None else 0
 
     # -- lifecycle -------------------------------------------------------
@@ -176,14 +152,14 @@ class HomeScreen(Screen[None]):
         with Horizontal(id="home-header"):
             yield Static("[bold #60A5FA]szSwap[/]", id="home-brand", markup=True)
             yield Static(
-                "Providers for Claude Code · accounts & sessions for Claude Code and Codex",
+                "Providers for Claude Code · account switching for Claude Code and Codex",
                 id="home-sub",
                 markup=False,
             )
         with Vertical(id="home-body"):
             yield ListView(id="home-list")
             yield Static(
-                "↑/↓ choose · Enter open · p providers · a accounts · s sessions · q quit",
+                "↑/↓ choose · Enter open · p providers · a accounts · q quit",
                 id="home-hint",
                 markup=False,
             )
@@ -209,17 +185,9 @@ class HomeScreen(Screen[None]):
     def _after_accounts(self, _result: object) -> None:
         self._rebuild()
 
-    def _open_sessions(self) -> None:
-        self.app.push_screen(SessionsScreen(Path.cwd()), self._after_sessions)
-
-    def _after_sessions(self, _result: object) -> None:
-        self._rebuild()
-
     def _choose(self, mode: str | None) -> None:
         if mode == "accounts":
             self._open_accounts()
-        elif mode == "sessions":
-            self._open_sessions()
         elif mode == "providers":
             self.dismiss(None)
 
@@ -234,9 +202,6 @@ class HomeScreen(Screen[None]):
 
     def action_accounts(self) -> None:
         self._open_accounts()
-
-    def action_sessions(self) -> None:
-        self._open_sessions()
 
     def action_back(self) -> None:
         self.dismiss(None)
