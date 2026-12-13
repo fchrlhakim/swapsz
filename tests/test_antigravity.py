@@ -41,6 +41,9 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     monkeypatch.setattr(
         engine.shutil, "which", lambda name: "/usr/local/bin/agy" if name.startswith("agy") else None
     )
+    monkeypatch.setattr(
+        accounts, "_antigravity_app_storage_path", lambda: tmp_path / "app_storage.json"
+    )
     return {"tmp": tmp_path}
 
 
@@ -250,3 +253,38 @@ async def test_editor_switches_to_antigravity(
     assert saved.target == "antigravity"
     assert saved.default_model == "gemini-4-neon"
     assert saved.permission_mode == ""
+
+
+def test_antigravity_email_hint_and_app_warning(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = env["tmp"] / "app_storage.json"
+    storage.write_text(
+        json.dumps({"agy.onboarding.lastLoginUsername": "me@example.com"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(accounts, "_antigravity_app_storage_path", lambda: storage)
+    assert accounts._antigravity_email_hint() == "me@example.com"
+
+    for name in accounts._ANTIGRAVITY_OVERRIDE_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(accounts, "_antigravity_running", lambda: True)
+    warnings = accounts.activation_warnings("antigravity")
+    assert warnings and "Antigravity.app" in warnings[0]
+
+
+def test_antigravity_capture_records_app_email(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = env["tmp"] / "app_storage.json"
+    storage.write_text(
+        json.dumps({"agy.onboarding.lastLoginUsername": "me@example.com"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(accounts, "_antigravity_app_storage_path", lambda: storage)
+    monkeypatch.setattr(accounts, "_use_keychain", lambda: True)
+    monkeypatch.setattr(accounts, "_antigravity_credentials_read", lambda: "blob-token")
+    monkeypatch.setattr(accounts, "_antigravity_credentials_write", lambda value: None)
+
+    record = capture_account("antigravity", "work")
+    assert record.email == "me@example.com"

@@ -322,8 +322,9 @@ What a launch does:
 - runs `agy` in your working directory; permission modes map to
   `--mode accept-edits|auto|plan` or `--dangerously-skip-permissions`.
 
-The Desktop app / IDE cannot point at custom endpoints; this is CLI-only.
-`szswap use` refuses Antigravity providers (launch-only).
+Custom gateways are **CLI-only**: Antigravity.app (2.40) accepts a Bring-Your-Own
+Gemini API key but has no custom base URL, and the IDE extension cannot use API
+keys at all. `szswap use` refuses Antigravity providers (launch-only).
 
 ## Accounts (Claude Code, Codex & Antigravity)
 
@@ -386,6 +387,11 @@ The `*` in `szswap account list` marks the login that is active right now.
 - Antigravity runs in two modes: a Google account login, or Gemini API-key mode
   when `GEMINI_API_KEY` is set. Account switching only affects the Google login;
   an exported `GEMINI_API_KEY`/`GOOGLE_GEMINI_BASE_URL` makes `agy` ignore it.
+- **Antigravity.app and `agy` share the same Keychain item**, so a switch applies
+  to both. Quit the desktop app completely (Cmd-Q) and close any `agy` session
+  first: both cache the login, and a running app can refresh the old token back
+  into the Keychain. The account list uses the email the app last signed in with
+  (`app_storage.json`) as a display hint.
 - One ChatGPT email can belong to several workspaces; those are distinct accounts
   (matched by workspace id), so select by account id rather than email.
 - **Codex scopes sessions to the account that created them.** Each rollout file
@@ -606,6 +612,8 @@ cached_models = []
 | Antigravity gateway returns 404 | `agy` needs a Gemini-native `/v1beta` endpoint; OpenAI-only routers do not work. Base URL must be the origin |
 | Antigravity account switch has no effect | `GEMINI_API_KEY` is exported, so `agy` runs in API-key mode; unset it and restart `agy` |
 | Antigravity account switching errors on Linux/Windows | Only macOS Keychain is supported for now |
+| Antigravity.app still shows the old account after `use` | Quit the app (Cmd-Q), make sure no `agy`/language-server process is left, then reopen |
+| Antigravity.app cannot use the gateway provider | The desktop app has no custom base URL; gateway providers are CLI (`agy`) only |
 | `szswap` opens the provider dashboard instead of the menu | You used `szswap ui --mode providers`; bare `szswap` shows the menu |
 
 ## Updating

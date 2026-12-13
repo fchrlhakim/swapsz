@@ -362,6 +362,39 @@ def _antigravity_identity(raw: str) -> str:
     return f"blob:{_sha256(raw)[:16]}"
 
 
+def _antigravity_app_storage_path() -> Path:
+    return Path.home() / "Library" / "Application Support" / "Antigravity" / "app_storage.json"
+
+
+def _antigravity_email_hint() -> str | None:
+    """Email the desktop app last showed (display-only hint, never a secret)."""
+    try:
+        data = json.loads(_antigravity_app_storage_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    email = data.get("agy.onboarding.lastLoginUsername") if isinstance(data, dict) else None
+    if isinstance(email, str) and "@" in email:
+        return email.strip()
+    return None
+
+
+def _antigravity_running() -> bool:
+    """Whether the desktop app or its language server is running (login cache)."""
+    if os.name != "posix":
+        return False
+    try:
+        result = subprocess.run(
+            ["pgrep", "-f", "Antigravity.app|language_server|agentapi"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and bool(result.stdout.strip())
+
+
 def _write_claude_oauth_account(oauth: dict[str, Any] | None) -> None:
     if not oauth:
         return
@@ -521,7 +554,7 @@ def _capture_current(target: str) -> _Payload:
         return _Payload(
             credentials=raw,
             identity=_antigravity_identity(raw),
-            email=None,
+            email=_antigravity_email_hint(),
             plan=None,
             meta={},
         )
@@ -747,6 +780,12 @@ def activation_warnings(target: str) -> list[str]:
             "Codex's background app-server daemon is running and keeps the previous "
             "login. Stop it (`codex app-server daemon stop`) or run "
             "`codex --no-daemon`, then start Codex again."
+        )
+    if target == TARGET_ANTIGRAVITY and _antigravity_running():
+        warnings.append(
+            "Antigravity.app / its language server is running and caches the old "
+            "login. Quit the app completely (Cmd-Q) and any agy session, then "
+            "reopen it."
         )
     return warnings
 
