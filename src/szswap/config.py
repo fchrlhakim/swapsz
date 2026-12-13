@@ -24,6 +24,7 @@ AUTH_MODES: tuple[str, ...] = ("bearer", "x-api-key")
 PROVIDER_TARGETS: tuple[str, ...] = ("claude", "codex")
 
 PERMISSION_MODES: tuple[str, ...] = ("default", "acceptEdits", "plan", "bypassPermissions")
+CODEX_PERMISSION_MODES: tuple[str, ...] = ("read-only", "workspace-write", "danger-full-access", "ask-on-request", "ask-never", "bypass")
 _PERMISSION_MODE_ALIASES: dict[str, str] = {
     "": "",
     "inherit": "",
@@ -123,9 +124,36 @@ def validate_provider_target(target: str) -> str:
     return cleaned
 
 
-def validate_permission_mode(mode: str) -> str:
-    """Normalize a Claude Code permission mode; '' means inherit the global setting."""
+_CODEX_PERMISSION_ALIASES: dict[str, str] = {
+    "": "",
+    "inherit": "",
+    "none": "",
+    "default": "",
+    "read-only": "read-only",
+    "readonly": "read-only",
+    "workspace-write": "workspace-write",
+    "workspace": "workspace-write",
+    "danger-full-access": "danger-full-access",
+    "full-access": "danger-full-access",
+    "ask-on-request": "ask-on-request",
+    "on-request": "ask-on-request",
+    "ask-never": "ask-never",
+    "never": "ask-never",
+    "bypass": "bypass",
+    "yolo": "bypass",
+}
+
+
+def validate_permission_mode(mode: str, target: str = "claude") -> str:
+    """Normalize a permission mode for the provider's target; '' means inherit."""
     key = (mode or "").strip().lower()
+    if target == "codex":
+        if key not in _CODEX_PERMISSION_ALIASES:
+            raise ConfigError(
+                "Codex permission mode must be one of: inherit, read-only, "
+                "workspace-write, danger-full-access, ask-on-request, ask-never, bypass."
+            )
+        return _CODEX_PERMISSION_ALIASES[key]
     if key not in _PERMISSION_MODE_ALIASES:
         raise ConfigError(
             "Permission mode must be one of: inherit, default, acceptEdits, plan, "
@@ -165,7 +193,7 @@ class ProviderConfig:
                 "Codex providers must use auth_mode='bearer': Codex sends the key "
                 "from env_key as a Bearer token."
             )
-        self.permission_mode = validate_permission_mode(self.permission_mode)
+        self.permission_mode = validate_permission_mode(self.permission_mode, self.target)
 
         cleaned_overrides: dict[str, str] = {}
         for k, v in (self.model_overrides or {}).items():

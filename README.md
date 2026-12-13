@@ -224,14 +224,43 @@ szswap generates that file inside its own profile and never edits
 1. Providers → **+ Add Provider** → **Target: Codex**
 2. Base URL = router root. It must expose the OpenAI **Responses** API —
    `wire_api = "responses"` is the only value Codex supports.
-3. Paste the key, then **Fetch Models**. The right panel lists the provider's
-   models — select a row (`Enter`/click) to use it, or **+ Model** to add an id
-   by hand. The selected row is marked `selected`.
-4. **▶ Launch** or `szswap run router`.
+3. Paste the key, **Fetch Models**, set the **Default Codex Model** (the model id
+   sent at launch) and a **Permission Mode**.
+4. In the right panel, map each **Codex model** to a provider model: the table
+   lists the models from this Codex build (`codex debug models`); click/Enter a
+   row and pick the provider model, or **+ Codex Model** to add an id. Empty rows
+   fall back to the default model.
+5. **▶ Launch** or `szswap run router`.
+
+The mapping is real: szswap generates a Codex model catalog (`models.json`) and
+points `model_catalog_json` at it. Each entry keeps the Codex display name but
+uses the provider's model id as its `slug` — Codex sends the slug on the wire.
+So `/model` inside Codex lists the familiar Codex names, and choosing one sends
+the mapped provider model.
+
+The mapping is also applied to sessions started inside Codex (the catalog
+replaces the bundled one), and the **Default Codex Model** is the model Codex
+starts with.
+
+### Codex permission modes
+
+| Selection | Codex flags added by the launch |
+| --- | --- |
+| `inherit` | none |
+| `read-only` | `--sandbox read-only` |
+| `workspace-write` | `--sandbox workspace-write` |
+| `danger-full-access` | `--sandbox danger-full-access` |
+| `ask: on-request` | `--ask-for-approval on-request` |
+| `ask: never` | `--ask-for-approval never` |
+| `bypass` | `--dangerously-bypass-approvals-and-sandbox` |
+
+Flags you pass yourself (`szswap run router -- --sandbox read-only`) win; szswap
+does not duplicate them.
 
 What a launch does:
 
-- writes `~/.szswap/profiles/codex/<id>/config.toml` (mode `0600`);
+- writes `~/.szswap/profiles/codex/<id>/config.toml` and, when models are
+  mapped, `models.json` (both mode `0600`);
 - sets `CODEX_HOME` to that profile and removes `CODEX_SQLITE_HOME`,
   `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`, `OPENAI_ACCESS_TOKEN`
   from the child environment;
@@ -476,6 +505,21 @@ cached_models = []
 [providers.mygw.model_overrides]
 "claude-opus-5-5" = "glm-5.3"
 "claude-sonnet-5-5" = "deepseek-v4-pro"
+
+# A Codex provider uses the same fields, with the Codex model catalog as keys:
+# [providers.router]
+# id = "router"
+# display_name = "My Router"
+# base_url = "https://router.example.com/v1"
+# auth_mode = "bearer"
+# auth_env = "ROUTER_KEY"
+# target = "codex"
+# default_model = "router/gpt-5.5"
+# permission_mode = "workspace-write"
+#
+# [providers.router.model_overrides]
+# "gpt-6.3-astra" = "router/gpt-5.5"
+# "gpt-6.2-sol" = "router/gpt-5.4"
 ```
 
 ## Data locations
@@ -487,7 +531,7 @@ cached_models = []
 | `~/.szswap/accounts/<target>/<id>/` | login snapshots (`0600`) |
 | `~/.szswap/state.json` | pre-Hot-Swap values, restored by `use off` |
 | `~/.szswap/profiles/<id>/` | isolated Claude Code profiles for `run` |
-| `~/.szswap/profiles/codex/<id>/` | generated Codex provider config for `run` (your `~/.codex` is untouched) |
+| `~/.szswap/profiles/codex/<id>/` | generated Codex provider config + model catalog for `run` (your `~/.codex` is untouched) |
 | `~/.szswap/venv/` | private Python env used by the npm/bun wrapper |
 | `$CODEX_HOME/sessions/` | Codex rollouts (read-only for szswap; Codex scopes them per account) |
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -120,6 +121,90 @@ def test_missing_model_is_written_without_model_key(env: dict[str, Path]) -> Non
     assert "model" not in config
 
 
+def _fake_catalog(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    catalog = {
+        "models": [
+            {
+                "slug": "gpt-6.3-astra",
+                "display_name": "GPT-6.3-Astra",
+                "visibility": "list",
+                "base_instructions": "help",
+                "supported_reasoning_levels": [],
+            },
+            {
+                "slug": "gpt-6.2-sol",
+                "display_name": "GPT-6.2-Sol",
+                "visibility": "hide",
+                "base_instructions": "help",
+                "supported_reasoning_levels": [],
+            },
+        ]
+    }
+
+    def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
+        assert list(cmd)[1:] == ["debug", "models"]
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(catalog))
+
+    monkeypatch.setattr(engine.subprocess, "run", fake_run)
+    return catalog
+
+
+def test_codex_model_mapping_builds_a_catalog(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_catalog(monkeypatch)
+    provider = _codex_provider(
+        model_overrides={"gpt-6.3-astra": "router/gpt-5.5"},
+        permission_mode="workspace-write",
+    )
+    spec = build_codex_launch_spec(provider, cwd=env["tmp"])
+
+    profile = env["tmp"] / "szswap" / "profiles" / "codex" / "router"
+    config = tomllib.loads((profile / "config.toml").read_text(encoding="utf-8"))
+    assert config["model"] == "gpt-5.5"
+    assert config["model_catalog_json"] == str((profile / "models.json").resolve())
+
+    catalog = json.loads((profile / "models.json").read_text(encoding="utf-8"))
+    slugs = {entry["slug"] for entry in catalog["models"]}
+    assert slugs == {"router/gpt-5.5", "gpt-5.5"}
+    mapped = next(entry for entry in catalog["models"] if entry["slug"] == "router/gpt-5.5")
+    assert mapped["display_name"] == "GPT-6.3-Astra"
+
+    assert spec.command == [
+        "/usr/bin/codex",
+        "--no-daemon",
+        "--sandbox",
+        "workspace-write",
+    ]
+
+
+def test_codex_permission_flags_are_not_duplicated(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_catalog(monkeypatch)
+    provider = _codex_provider(permission_mode="bypass")
+    spec = build_codex_launch_spec(
+        provider,
+        cwd=env["tmp"],
+        codex_args=["--dangerously-bypass-approvals-and-sandbox"],
+    )
+    assert spec.command.count("--dangerously-bypass-approvals-and-sandbox") == 1
+
+
+def test_list_codex_models_hides_hidden_entries(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_catalog(monkeypatch)
+    assert engine.list_codex_models() == [("gpt-6.3-astra", "GPT-6.3-Astra")]
+
+
+def test_codex_permission_mode_validation() -> None:
+    assert _codex_provider(permission_mode="yolo").permission_mode == "bypass"
+    assert _codex_provider(permission_mode="readonly").permission_mode == "read-only"
+    with pytest.raises(ConfigError, match="Codex permission mode"):
+        _codex_provider(permission_mode="acceptEdits")
+
+
 def test_claude_paths_reject_codex_provider(env: dict[str, Path]) -> None:
     provider = _codex_provider()
     cfg = AppConfig(providers={"router": provider})
@@ -162,7 +247,17 @@ def test_cli_providers_shows_target(
     assert "Target:        codex" in capsys.readouterr().out
 
 
-async def test_editor_saves_a_codex_provider(env: dict[str, Path]) -> None:
+async def test_editor_saves_a_codex_provider(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from szswap import tui as tui_module
+
+    monkeypatch.setattr(
+        tui_module,
+        "list_codex_models",
+        lambda: [("gpt-6.3-astra", "GPT-6.3-Astra"), ("gpt-6.2-sol", "GPT-6.2-Sol")],
+    )
+
     async def fake_fetch(
         base_url: str,
         auth_mode: str,
@@ -189,20 +284,29 @@ async def test_editor_saves_a_codex_provider(env: dict[str, Path]) -> None:
         screen.query_one("#inp-name", Input).value = "My Router"
         screen.query_one("#inp-url", Input).value = "https://router.example.com/v1"
         screen.query_one("#inp-auth-env", Input).value = "ROUTER_KEY"
+        screen.query_one("#inp-default-model", Input).value = "gpt-5.5"
+        screen.query_one("#sel-permission-mode", Select).value = "workspace-write"
         await pilot.pause()
 
-        # The manual model field is gone for Codex; models come from Fetch.
-        assert screen.query_one("#row-default-model").display is False
-        assert screen.query_one("#lbl-default-model").display is False
+        # Default model + permission mode exist for Codex too.
+        assert screen.query_one("#row-default-model").display is True
+        assert screen.query_one("#lbl-default-model").display is True
 
         await pilot.click("#btn-fetch-models")
         await app.workers.wait_for_complete()
         await pilot.pause()
 
+        # Mapping table lists Codex models, mapped to the provider's models.
         table = screen.query_one("#tbl-mappings", DataTable)
         assert table.row_count == 2
         table.focus()
-        await pilot.press("enter")  # select the first fetched model
+        await pilot.press("enter")
+        await pilot.pause()
+
+        picker = app.screen
+        picker.query_one("#inp-model-filter", Input).value = "gpt-5.5"
+        await pilot.pause()
+        await pilot.click("#btn-picker-apply")
         await pilot.pause()
 
         await pilot.click("#btn-save")
@@ -211,5 +315,5 @@ async def test_editor_saves_a_codex_provider(env: dict[str, Path]) -> None:
     saved = load_config().providers["router"]
     assert saved.target == "codex"
     assert saved.default_model == "gpt-5.5"
-    assert saved.permission_mode == ""
-    assert saved.model_overrides == {}
+    assert saved.permission_mode == "workspace-write"
+    assert saved.model_overrides == {"gpt-6.3-astra": "gpt-5.5"}
