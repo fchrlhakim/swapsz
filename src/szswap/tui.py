@@ -1475,6 +1475,9 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         self.query_one("#btn-add-claude-model", Button).label = add_label
         self._rebuild_mappings_table()
 
+    def _reload_antigravity_slots(self, api_key: str | None) -> None:
+        self._antigravity_slots = list_antigravity_models(api_key=api_key)
+
     def _get_antigravity_rows(self) -> list[tuple[str, str]]:
         if self._antigravity_slots is None:
             self._antigravity_slots = list_antigravity_models()
@@ -1728,6 +1731,10 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
 
         self._cached_models = list(result.models)
         status_lbl.update(f"Fetched {len(result.models)} models from {result.endpoint_used}")
+        if self._is_antigravity_target():
+            token = typed_key or resolve_env_var(auth_env)
+            self._reload_antigravity_slots(token)
+            self._rebuild_mappings_table()
 
     @on(Button.Pressed, "#btn-save")
     def _on_save_clicked(self) -> None:

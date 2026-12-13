@@ -265,7 +265,7 @@ async def test_editor_uses_app_fields(
     monkeypatch.setattr(
         tui_module,
         "list_antigravity_models",
-        lambda: [
+        lambda api_key=None: [
             ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
             ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
         ],

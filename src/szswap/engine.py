@@ -715,37 +715,55 @@ def run_codex_isolated(
 # ---------------------------------------------------------------------------
 
 
-def list_antigravity_models() -> list[tuple[str, str]]:
+def list_antigravity_models(api_key: str | None = None) -> list[tuple[str, str]]:
     """Built-in Antigravity models (id, label), read from the sign-in helper.
 
     Read-only: runs ``agy models`` so the editor can offer Neon/Hydrogen/Carbon/…
-    as mapping slots. An empty list means the helper is unavailable and only
-    custom ids can be added.
+    as mapping slots. When a gateway API key is available it is passed along in
+    ``GEMINI_API_KEY`` mode, which lists the full catalog instead of only the
+    models of the currently signed-in Google account.
     """
     binary = shutil.which("agy") or shutil.which("agy.exe")
     if not binary:
         return []
-    try:
-        result = subprocess.run(
-            [binary, "models"],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    if result.returncode != 0:
-        return []
-    rows: list[tuple[str, str]] = []
-    for line in result.stdout.splitlines():
-        parts = line.split("\t")
-        if len(parts) < 2:
-            continue
-        model_id, label = parts[0].strip(), parts[1].strip()
-        if model_id:
-            rows.append((model_id, label or model_id))
-    return rows
+
+    def _run(with_key: bool) -> list[tuple[str, str]]:
+        command = [binary]
+        env = dict(os.environ)
+        for name in ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_API_KEY"):
+            env.pop(name, None)
+        if with_key:
+            command.extend(["--settings", '{"modelProvider": "gemini"}'])
+            env["GEMINI_API_KEY"] = api_key or ""
+        command.append("models")
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+                env=env,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        if result.returncode != 0:
+            return []
+        rows: list[tuple[str, str]] = []
+        for line in result.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) < 2:
+                continue
+            model_id, label = parts[0].strip(), parts[1].strip()
+            if model_id:
+                rows.append((model_id, label or model_id))
+        return rows
+
+    if api_key:
+        rows = _run(True)
+        if rows:
+            return rows
+    return _run(False)
 
 
 

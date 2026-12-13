@@ -320,7 +320,10 @@ This is the only Antigravity provider mode; the old `agy` CLI target is gone.
    Hydrogen, Carbon, Argon, Flash, …) read from `agy models`. Map each one to a
    gateway model; the mapped ids, the default and the fetched models make up
    `AGY_LLM_GATEWAY_MODELS`. Click a row and pick the gateway model, or
-   **+ Antigravity Model** to add a custom id.
+   **+ Antigravity Model** to add a custom id. The catalog is read from the
+   installed sign-in helper; before Fetch it reflects the signed-in Google
+   account, and Fetch with a gateway key reloads the full list (Neon, Hydrogen,
+   Carbon, Argon, Flash, …).
 5. **▶ Launch** or `szswap run agw`
 
 **Quit Antigravity.app completely first.** A running Electron instance ignores
