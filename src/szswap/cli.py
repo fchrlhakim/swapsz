@@ -7,6 +7,16 @@ import sys
 from pathlib import Path
 
 from szswap import __version__
+from szswap.accounts import (
+    TARGETS,
+    TARGET_LABELS,
+    AccountError,
+    activate_account,
+    activation_warnings,
+    capture_account,
+    list_accounts,
+    remove_account,
+)
 from szswap.config import (
     AppConfig,
     ConfigError,
@@ -165,6 +175,63 @@ def _cmd_key(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_account(args: argparse.Namespace) -> int:
+    action = getattr(args, "account_command", None)
+
+    if action in (None, "list"):
+        target = getattr(args, "target", None)
+        records = list_accounts(target)
+        if not records:
+            hint = f" for {TARGET_LABELS[target]}" if target else ""
+            print(f"No saved accounts{hint}. Capture the current login with:")
+            print("  szswap account capture codex work")
+            return 0
+        for item in records:
+            mark = "*" if item.active else " "
+            email = f" <{item.email}>" if item.email else ""
+            plan = f" [{item.plan}]" if item.plan else ""
+            print(f"{mark} {TARGET_LABELS[item.target]:<11} {item.account_id:<14} {item.label}{email}{plan}")
+        return 0
+
+    if action == "capture":
+        record = capture_account(
+            args.target,
+            args.name,
+            args.id,
+            overwrite=args.overwrite,
+        )
+        print(
+            f"Saved {TARGET_LABELS[record.target]} account '{record.account_id}'"
+            f" ({record.label})."
+        )
+        if record.email:
+            print(f"  Account: {record.email}")
+        return 0
+
+    if action == "use":
+        record = activate_account(
+            args.target,
+            args.name,
+            allow_unsaved_current=args.allow_unsaved,
+        )
+        print(f"Switched {TARGET_LABELS[record.target]} to '{record.account_id}'.")
+        print("  Restart running sessions (and the IDE extension) to pick it up.")
+        for warning in activation_warnings(record.target):
+            print(f"warning: {warning}", file=sys.stderr)
+        return 0
+
+    if action == "remove":
+        removed = remove_account(args.target, args.name)
+        if removed:
+            print(f"Removed saved account '{args.name}'.")
+        else:
+            print(f"No saved account '{args.name}'.")
+        return 0
+
+    print(f"error: unknown account action '{action}'", file=sys.stderr)
+    return 2
+
+
 def _cmd_providers() -> int:
     cfg = load_config()
     if not cfg.providers:
@@ -227,6 +294,36 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_key.add_argument("action", choices=["set", "clear"], help="'set' prompts securely, 'clear' removes")
     p_key.add_argument("provider", help="Provider ID")
+
+    p_account = sub.add_parser(
+        "account",
+        help="Capture and switch Claude Code / Codex logins (separate from providers)",
+    )
+    account_sub = p_account.add_subparsers(dest="account_command")
+
+    p_account_list = account_sub.add_parser("list", help="List saved accounts")
+    p_account_list.add_argument("target", nargs="?", choices=TARGETS)
+
+    p_account_capture = account_sub.add_parser(
+        "capture", help="Save the login that is active right now"
+    )
+    p_account_capture.add_argument("target", choices=TARGETS)
+    p_account_capture.add_argument("name", help="Short name, e.g. work or personal")
+    p_account_capture.add_argument("--id", dest="id", default=None, help="Override the account id")
+    p_account_capture.add_argument("--overwrite", action="store_true")
+
+    p_account_use = account_sub.add_parser("use", help="Switch to a saved account")
+    p_account_use.add_argument("target", choices=TARGETS)
+    p_account_use.add_argument("name", help="Account id, label, or email")
+    p_account_use.add_argument(
+        "--allow-unsaved",
+        action="store_true",
+        help="Switch even when the current login was never captured",
+    )
+
+    p_account_remove = account_sub.add_parser("remove", help="Delete a saved account")
+    p_account_remove.add_argument("target", choices=TARGETS)
+    p_account_remove.add_argument("name")
 
     sub.add_parser("providers", help="List configured providers and model overrides")
 
@@ -291,11 +388,13 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_fetch(args)
         if args.command == "key":
             return _cmd_key(args)
+        if args.command == "account":
+            return _cmd_account(args)
         if args.command == "providers":
             return _cmd_providers()
         print(f"error: unknown command '{args.command}'", file=sys.stderr)
         return 2
-    except (ConfigError, FetchError, EngineError) as exc:
+    except (ConfigError, FetchError, EngineError, AccountError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except OSError as exc:

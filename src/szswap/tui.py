@@ -29,6 +29,7 @@ from textual.widgets import (
 )
 from textual.widgets.option_list import Option
 
+from szswap.accounts_tui import AccountsScreen
 from szswap.catalog import ClaudeModelSlot, get_claude_model_rows
 from szswap.config import (
     AUTH_MODES,
@@ -1541,6 +1542,7 @@ class SzSwapApp(App[LaunchRequest | None]):
         Binding("f", "fetch_models", "Fetch"),
         Binding("r", "run_isolated", "Launch"),
         Binding("u", "toggle_hotswap", "Hot-Swap"),
+        Binding("s", "accounts", "Accounts"),
         Binding("x", "delete_provider", "Delete"),
         Binding("q", "quit", "Quit"),
     ]
@@ -1695,6 +1697,7 @@ class SzSwapApp(App[LaunchRequest | None]):
             yield Button("Fetch", id="btn-fetch", classes="chip", compact=True)
             yield Button("▶ Launch", id="btn-run", variant="success", classes="chip", compact=True)
             yield Button("Hot-Swap: OFF", id="btn-hotswap", variant="default", classes="chip", compact=True)
+            yield Button("Accounts", id="btn-accounts", classes="chip", compact=True)
             yield Static("", id="action-spacer")
             yield Button("Delete", id="btn-delete", variant="error", classes="chip", compact=True)
         yield Footer()
@@ -2234,6 +2237,10 @@ class SzSwapApp(App[LaunchRequest | None]):
             return
         self._refresh_all()
         self.notify("Hot-Swap OFF (Anthropic Direct).")
+
+    @on(Button.Pressed, "#btn-accounts")
+    def action_accounts(self) -> None:
+        self.push_screen(AccountsScreen(), lambda _result: self._refresh_all())
 
     @on(Button.Pressed, "#btn-delete")
     def action_delete_provider(self) -> None:

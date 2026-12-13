@@ -8,7 +8,8 @@ Switch between third-party Anthropic-compatible gateways and your default Anthro
 
 - **Mode A — Isolated launch (`szswap run`)**: Prepares a per-provider `CLAUDE_CONFIG_DIR` under `~/.szswap/profiles/<id>`, links/copies safe Claude Code directories and settings, and injects API credentials via process environment variables only (raw tokens are never written to disk).
 - **Mode B — Hot-Swap (`szswap use`)**: Atomically updates `~/.claude/settings.json` with a provider's base URL, auth credentials, and `modelOverrides`. Restore default Anthropic settings with `szswap use off`.
-- **Interactive TUI (`szswap` / `szswap ui`)**: Manage providers, fetch models, map model overrides, launch isolated sessions, or toggle Hot-Swap.
+- **Accounts (`szswap account …` / TUI `Accounts`)**: Captures the current Claude Code or Codex login and switches between saved ones (personal, work, …) without logging out. Separate from providers: this swaps the *subscription login*, not the API gateway.
+- **Interactive TUI (`szswap` / `szswap ui`)**: Manage providers, fetch models, map model overrides, launch isolated sessions, toggle Hot-Swap, and switch accounts.
 - **Model discovery (`szswap fetch`)**: Queries `<base_url>/v1/models` and caches available models per provider.
 - **Env-var-only secret references**: `~/.szswap/config.toml` stores only environment variable names (`auth_env`), never raw API keys. On Windows, user/machine registry environment variables are also resolved.
 
@@ -102,6 +103,10 @@ npm pack                     # szswap-<version>.tgz for the npm/bun wrapper
 | `szswap status` | Show current Hot-Swap status, Claude account, and configured providers |
 | `szswap fetch <provider>` | Fetch and cache models from the provider's models endpoint |
 | `szswap key set\|clear <provider>` | Store (prompted) or remove an API key in `~/.szswap/secrets.json` |
+| `szswap account list [claude\|codex]` | List saved logins and mark the active one |
+| `szswap account capture <claude\|codex> <name>` | Save the login that is active right now |
+| `szswap account use <claude\|codex> <name>` | Switch to a saved login |
+| `szswap account remove <claude\|codex> <name>` | Delete a saved login |
 | `szswap providers` | List configured providers and model overrides |
 
 ## Mapping: per-launch vs global
@@ -140,6 +145,69 @@ szswap run seiz --permission-mode bypassPermissions
 
 `bypassPermissions` disables prompts for every `claude` session while Hot-Swap
 is on; the confirmation dialog calls that out before applying it.
+
+## Accounts (logins)
+
+Providers and accounts are different things:
+
+| | What it changes | Command |
+| --- | --- | --- |
+| Provider | API gateway, token, model mapping for Claude Code | `szswap use` / `szswap run` |
+| Account | Which Claude Code or Codex **login** is active | `szswap account …` |
+
+Accounts are useful when you alternate between subscriptions (personal, work,
+two ChatGPT workspaces).
+
+```bash
+# save the login Claude Code is using right now
+szswap account capture claude personal
+
+# log in to the other account in Claude Code, then save it too
+claude            # /login, then quit
+szswap account capture claude work
+
+szswap account list claude
+szswap account use claude work
+```
+
+Codex works the same way:
+
+```bash
+codex login                 # sign in to the account you want to save
+szswap account capture codex personal
+codex login                 # sign in to the next account
+szswap account capture codex work
+szswap account use codex work    # plain `codex` now uses it
+```
+
+In the TUI press **`s`** (or the **Accounts** button), pick the target, then
+**Capture Current / Use / Delete** (`c` / `u` / `d`).
+
+### What is captured and where
+
+| Target | Live location | Notes |
+| --- | --- | --- |
+| Claude Code | macOS: Keychain item `Claude Code-credentials`; Linux/Windows: `~/.claude/.credentials.json` | the `oauthAccount` entry in `~/.claude.json` is saved too, so the displayed email follows the account |
+| Codex | `$CODEX_HOME/auth.json` (`~/.codex` by default) | requires `cli_auth_credentials_store = "file"`; keyring/ephemeral stores are refused |
+
+Snapshots live in `~/.szswap/accounts/<target>/<id>/` with mode `0600`. On
+macOS the first capture may make Keychain ask for permission once.
+
+### Safety behaviour
+
+- `use` refuses to switch when the current login was never captured, so you
+  cannot lose it by accident (`--allow-unsaved` overrides that).
+- Before switching, the outgoing login is synced back into its slot, keeping
+  tokens that Claude Code / Codex refreshed in place.
+- Capturing the same identity again refreshes that slot instead of creating a
+  duplicate; two workspaces on one email must be selected by account id.
+- Switching warns when shell variables would override the account
+  (`OPENAI_API_KEY`, `CODEX_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, …).
+- Running sessions cache their login. Restart Codex/Claude Code (and the IDE
+  extension) after a switch.
+
+No usage/quota tracking or automatic switching is included yet; szswap only
+captures, lists, and swaps logins.
 
 ## Configuration
 
