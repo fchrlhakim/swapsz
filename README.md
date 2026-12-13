@@ -244,6 +244,11 @@ The `*` in `szswap account list` marks the login that is active right now.
   set.
 - One ChatGPT email can belong to several workspaces; those are distinct accounts
   (matched by workspace id), so select by account id rather than email.
+- **Codex scopes sessions to the account that created them.** Each rollout file
+  records `account_scoped: true` and `creator_account_id`, and `/resume` lists
+  only the active account's sessions. Sessions from other accounts stay in
+  `$CODEX_HOME/sessions` and reappear when you switch back; szswap never deletes
+  them.
 - Avoid `codex login` / `codex logout` for switching: it replaces the live login
   and may invalidate the previous session. Use `szswap account login` instead.
 - Verify inside a session with `/status`; `codex login status` only reports the
@@ -390,6 +395,7 @@ cached_models = []
 | Symptom | Fix |
 | --- | --- |
 | Codex still uses the old account after `use` | `codex app-server daemon stop` (or `codex --no-daemon`), then reopen Codex |
+| `/resume` shows no sessions after switching | Codex lists only the active account's sessions; those files still exist. Switch back (`szswap account use codex <name>`) and reopen Codex |
 | `use` says the current login is not saved | Run **Add Current Login** / `szswap account capture` first |
 | Codex says the credential store is not supported | Set `cli_auth_credentials_store = "file"` in `~/.codex/config.toml` and log in again |
 | Claude Code ignores the switched account | Restart sessions / the IDE tab; macOS Keychain cache expires shortly |
