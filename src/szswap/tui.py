@@ -33,6 +33,7 @@ from szswap.accounts_tui import AccountsScreen
 from szswap.catalog import ClaudeModelSlot, get_claude_model_rows
 from szswap.config import (
     AUTH_MODES,
+    resolve_env_var,
     AppConfig,
     ConfigError,
     ProviderConfig,
@@ -53,10 +54,16 @@ from szswap.engine import (
     RuntimeStatus,
     apply_hotswap,
     get_status,
+    list_antigravity_models,
     list_codex_models,
     restore_anthropic,
 )
-from szswap.fetcher import FetchError, FetchResult, fetch_models_async
+from szswap.fetcher import (
+    FetchError,
+    FetchResult,
+    fetch_gemini_models_async,
+    fetch_models_async,
+)
 from szswap.home_tui import HomeScreen
 
 FetchFn = Callable[..., Awaitable[FetchResult]]
@@ -77,6 +84,15 @@ PERMISSION_MODE_OPTIONS: list[tuple[str, str]] = [
 PROVIDER_TARGET_OPTIONS: list[tuple[str, str]] = [
     ("Claude Code", "claude"),
     ("Codex", "codex"),
+    ("Antigravity", "antigravity"),
+]
+
+ANTIGRAVITY_PERMISSION_MODE_OPTIONS: list[tuple[str, str]] = [
+    ("Inherit (agy defaults)", "inherit"),
+    ("accept-edits", "accept-edits"),
+    ("auto", "auto"),
+    ("plan", "plan"),
+    ("bypass (dangerous)", "bypass"),
 ]
 
 CODEX_PERMISSION_MODE_OPTIONS: list[tuple[str, str]] = [
@@ -1058,9 +1074,11 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         self._overrides: dict[str, str] = dict(existing.model_overrides) if existing else {}
         self._custom_claude_models: list[str] = []
         self._custom_codex_models: list[str] = []
+        self._custom_antigravity_models: list[str] = []
         self._codex_slots: list[tuple[str, str]] | None = None
+        self._antigravity_slots: list[tuple[str, str]] | None = None
         self._current_target = existing.target if existing else "claude"
-        self._perm_by_target: dict[str, str] = {"claude": "", "codex": ""}
+        self._perm_by_target: dict[str, str] = {"claude": "", "codex": "", "antigravity": ""}
         if existing is not None:
             self._perm_by_target[existing.target] = existing.permission_mode
         self._row_model_ids: list[str] = []
@@ -1370,6 +1388,9 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
     def _is_codex_target(self) -> bool:
         return str(self.query_one("#sel-target", Select).value) == "codex"
 
+    def _is_antigravity_target(self) -> bool:
+        return str(self.query_one("#sel-target", Select).value) == "antigravity"
+
     def _apply_target_mode(self, target: str) -> None:
         """Swap labels, permission options and the mapping table for the target."""
         is_codex = target == "codex"
@@ -1379,34 +1400,73 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             self._perm_by_target[previous] = "" if current == "inherit" else current
         self._current_target = target
 
+        is_antigravity = target == "antigravity"
         permission = self.query_one("#sel-permission-mode", Select)
-        permission.set_options(
-            CODEX_PERMISSION_MODE_OPTIONS if is_codex else PERMISSION_MODE_OPTIONS
-        )
+        if is_codex:
+            permission.set_options(CODEX_PERMISSION_MODE_OPTIONS)
+        elif is_antigravity:
+            permission.set_options(ANTIGRAVITY_PERMISSION_MODE_OPTIONS)
+        else:
+            permission.set_options(PERMISSION_MODE_OPTIONS)
         permission.value = self._perm_by_target[target] or "inherit"
 
-        self.query_one("#lbl-default-model", Label).update(
-            "Default Codex Model (optional)" if is_codex else "Default Claude Model (optional)"
-        )
-        self.query_one("#inp-default-model", Input).placeholder = (
-            "gpt-6.3-astra" if is_codex else "claude-opus-5-5"
-        )
-        self.query_one("#inp-auth-env", Input).placeholder = (
-            "SZ_CODEX_API_KEY" if is_codex else "SZ_API_KEY"
-        )
+        if is_codex:
+            label_text, placeholder, auth_placeholder = (
+                "Default Codex Model (optional)",
+                "gpt-6.3-astra",
+                "SZ_CODEX_API_KEY",
+            )
+        elif is_antigravity:
+            label_text, placeholder, auth_placeholder = (
+                "Default Antigravity Model (optional)",
+                "gemini-4-hydrogen-high",
+                "GEMINI_API_KEY",
+            )
+        else:
+            label_text, placeholder, auth_placeholder = (
+                "Default Claude Model (optional)",
+                "claude-opus-5-5",
+                "SZ_API_KEY",
+            )
+        self.query_one("#lbl-default-model", Label).update(label_text)
+        self.query_one("#inp-default-model", Input).placeholder = placeholder
+        self.query_one("#inp-auth-env", Input).placeholder = auth_placeholder
 
         panel = self.query_one("#editor-mappings", Vertical)
-        panel.border_title = (
-            "Model Mapping (Codex \u2192 Provider)"
-            if is_codex
-            else "Model Mapping (Claude \u2192 Provider)"
-        )
-        panel.border_subtitle = "Click or Enter a Codex model row"
+        if is_codex:
+            panel.border_title = "Model Mapping (Codex \u2192 Provider)"
+            subtitle = "Click or Enter a Codex model row"
+            add_label = "+ Codex Model"
+        elif is_antigravity:
+            panel.border_title = "Model Mapping (Antigravity \u2192 Provider)"
+            subtitle = "Click or Enter an Antigravity model row"
+            add_label = "+ Antigravity Model"
+        else:
+            panel.border_title = "Model Mapping (Claude \u2192 Provider)"
+            subtitle = "Click or Enter row to pick"
+            add_label = "+ Claude Model"
+        panel.border_subtitle = subtitle
         self.query_one("#btn-pick-model", Button).label = "Pick Provider Model"
-        self.query_one("#btn-add-claude-model", Button).label = (
-            "+ Codex Model" if is_codex else "+ Claude Model"
-        )
+        self.query_one("#btn-add-claude-model", Button).label = add_label
         self._rebuild_mappings_table()
+
+    def _get_antigravity_rows(self) -> list[tuple[str, str]]:
+        if self._antigravity_slots is None:
+            try:
+                self._antigravity_slots = list_antigravity_models()
+            except Exception:  # pragma: no cover - defensive
+                self._antigravity_slots = []
+        rows: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for model_id, label in self._antigravity_slots or []:
+            if model_id not in seen:
+                rows.append((model_id, label))
+                seen.add(model_id)
+        for model_id in list(self._overrides) + self._custom_antigravity_models:
+            if model_id not in seen:
+                rows.append((model_id, f"{model_id} (custom)"))
+                seen.add(model_id)
+        return rows
 
     def _get_codex_rows(self) -> list[tuple[str, str]]:
         if self._codex_slots is None:
@@ -1447,15 +1507,20 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         self._row_model_ids = []
         target_row: int | None = None
 
-        if self._is_codex_target():
-            table.add_columns("Codex Model", "Provider Model")
-            rows = self._get_codex_rows()
+        if self._is_codex_target() or self._is_antigravity_target():
+            if self._is_codex_target():
+                table.add_columns("Codex Model", "Provider Model")
+                rows = self._get_codex_rows()
+            else:
+                table.add_columns("Antigravity Model", "Provider Model")
+                rows = self._get_antigravity_rows()
             if not rows:
-                table.add_row(
-                    Text("No Codex models found \u2014 use + Codex Model", style="#64748B"),
-                    Text("—", style="#475569"),
-                    key="__empty__",
+                hint = (
+                    "No Codex models found \u2014 use + Codex Model"
+                    if self._is_codex_target()
+                    else "No Antigravity models found \u2014 use + Antigravity Model"
                 )
+                table.add_row(Text(hint, style="#64748B"), Text("—", style="#475569"), key="__empty__")
             for idx, (slug, name) in enumerate(rows):
                 mapped = self._overrides.get(slug, "")
                 target_cell = (
@@ -1543,6 +1608,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
     @on(Button.Pressed, "#btn-add-claude-model")
     def _on_add_claude_model_clicked(self) -> None:
         codex = self._is_codex_target()
+        antigravity = self._is_antigravity_target()
 
         def _on_added(model_id: str | None) -> None:
             if not model_id:
@@ -1550,21 +1616,28 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             if codex:
                 if model_id not in self._custom_codex_models:
                     self._custom_codex_models.append(model_id)
+            elif antigravity:
+                if model_id not in self._custom_antigravity_models:
+                    self._custom_antigravity_models.append(model_id)
             elif model_id not in self._custom_claude_models:
                 self._custom_claude_models.append(model_id)
             self._rebuild_mappings_table(select_model_id=model_id)
 
         if codex:
-            self.app.push_screen(
-                AddClaudeModelModal(
-                    title="Add Codex Model ID",
-                    placeholder="e.g. gpt-5.5",
-                    noun="Codex model",
-                ),
-                _on_added,
+            modal = AddClaudeModelModal(
+                title="Add Codex Model ID",
+                placeholder="e.g. gpt-5.5",
+                noun="Codex model",
+            )
+        elif antigravity:
+            modal = AddClaudeModelModal(
+                title="Add Antigravity Model ID",
+                placeholder="e.g. gemini-4-metal",
+                noun="Antigravity model",
             )
         else:
-            self.app.push_screen(AddClaudeModelModal(), _on_added)
+            modal = AddClaudeModelModal()
+        self.app.push_screen(modal, _on_added)
 
     @on(Button.Pressed, "#btn-fetch-models")
     def _on_fetch_models_clicked(self) -> None:
@@ -1591,13 +1664,17 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
 
         status_lbl.update("Fetching models...")
         try:
-            result = await self._fetch_fn(
-                base_url=base_url,
-                auth_mode=auth_mode,
-                auth_env=auth_env,
-                models_endpoint=models_ep,
-                token=typed_key or None,
-            )
+            if str(self.query_one("#sel-target", Select).value) == "antigravity":
+                token = typed_key or resolve_env_var(auth_env) or ""
+                result = await fetch_gemini_models_async(base_url, token)
+            else:
+                result = await self._fetch_fn(
+                    base_url=base_url,
+                    auth_mode=auth_mode,
+                    auth_env=auth_env,
+                    models_endpoint=models_ep,
+                    token=typed_key or None,
+                )
         except (FetchError, ConfigError) as exc:
             status_lbl.update(f"Fetch failed: {exc}")
             return
@@ -1633,9 +1710,9 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
             default_model = self.query_one("#inp-default-model", Input).value.strip()
             selected_mode = str(self.query_one("#sel-permission-mode", Select).value)
             permission_mode = "" if selected_mode == "inherit" else selected_mode
-            if target == "codex" and not default_model:
+            if target in ("codex", "antigravity") and not default_model:
                 raise ConfigError(
-                    "Codex providers need a default model (the provider model id)."
+                    f"{target.title()} providers need a default model (the provider model id)."
                 )
         except ConfigError as exc:
             err_lbl.update(str(exc))
@@ -1695,7 +1772,7 @@ class SzSwapApp(App[LaunchRequest | None]):
     """Main Textual TUI for managing Claude Code providers and model overrides."""
 
     TITLE = "szSwap"
-    SUB_TITLE = "Claude Code providers · Claude Code & Codex accounts"
+    SUB_TITLE = "Providers & accounts for Claude Code, Codex, Antigravity"
 
     BINDINGS = [
         Binding("a", "add_provider", "Add"),
@@ -2315,12 +2392,16 @@ class SzSwapApp(App[LaunchRequest | None]):
     @work(exclusive=True)
     async def _fetch_selected_provider(self, provider: ProviderConfig) -> None:
         try:
-            result = await self._fetch_fn(
-                base_url=provider.base_url,
-                auth_mode=provider.auth_mode,
-                auth_env=provider.auth_env,
-                models_endpoint=provider.models_endpoint,
-            )
+            if provider.target == "antigravity":
+                token = resolve_env_var(provider.auth_env) or ""
+                result = await fetch_gemini_models_async(provider.base_url, token)
+            else:
+                result = await self._fetch_fn(
+                    base_url=provider.base_url,
+                    auth_mode=provider.auth_mode,
+                    auth_env=provider.auth_env,
+                    models_endpoint=provider.models_endpoint,
+                )
         except (FetchError, ConfigError) as exc:
             self.notify(f"Fetch failed for '{provider.id}': {exc}", severity="error")
             return

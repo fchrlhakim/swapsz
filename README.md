@@ -3,10 +3,10 @@
 Two switchers in one CLI/TUI:
 
 - **Providers** — point a CLI at an API gateway: Anthropic-compatible routers
-  for Claude Code, Responses-API routers for Codex. Model mapping and permission
-  mode for Claude Code; isolated launch for Codex.
-- **Accounts (Claude Code & Codex)** — save several subscription logins and
-  switch between them without logging out.
+  for Claude Code, Responses-API routers for Codex, Gemini-native gateways for
+  Antigravity. Model mapping and permission modes per CLI; isolated launches.
+- **Accounts (Claude Code, Codex & Antigravity)** — save several subscription
+  logins and switch between them without logging out.
 - **Codex sessions inside Accounts** — with the Codex target selected, the
   Accounts screen lists local rollouts (including other accounts') and resumes
   any of them by UUID.
@@ -15,7 +15,8 @@ Two switchers in one CLI/TUI:
 | --- | --- | --- |
 | Gateway/base URL + model mapping + permission mode | Claude Code | [Claude Code providers](#providers-claude-code) |
 | Responses-API gateway + model, isolated launch | Codex | [Codex providers](#codex-providers-launch-only) |
-| Swap personal / work / workspace logins | Claude Code, Codex | [Accounts](#accounts-claude-code--codex) |
+| Gemini-native gateway + model, isolated launch | Antigravity (`agy`) | [Antigravity providers](#antigravity-providers-launch-only) |
+| Swap personal / work / workspace logins | Claude Code, Codex, Antigravity | [Accounts](#accounts-claude-code-codex--antigravity) |
 
 Everything is available from a [Textual](https://textual.textualize.io/) TUI or
 plain CLI; nothing requires hand-editing `~/.claude/settings.json` or
@@ -42,10 +43,11 @@ plain CLI; nothing requires hand-editing `~/.claude/settings.json` or
 - **Permission mode** per Claude provider (`inherit`, `default`, `acceptEdits`,
   `plan`, `bypassPermissions`).
 
-**Accounts — Claude Code and Codex**
+**Accounts — Claude Code, Codex and Antigravity**
 
 - Capture the login that is active now, or sign in to another account from inside
-  the TUI, and switch later with one command.
+  the TUI, and switch later with one command. Works for Claude Code, Codex and
+  Antigravity (macOS Keychain).
 - Refuses to switch away from a login that was never saved; syncs refreshed
   tokens back into the outgoing slot before switching.
 - Warns about shell variables and Codex's background daemon that would keep the
@@ -71,9 +73,10 @@ plain CLI; nothing requires hand-editing `~/.claude/settings.json` or
 ## Requirements
 
 - Python 3.12+ (also required when installing through npm/bun)
-- One or both CLIs, depending on what you use:
-  - `claude` on `PATH` for provider features and Claude Code accounts;
-  - `codex` on `PATH` for Codex accounts.
+- The CLIs you use:
+  - `claude` on `PATH` for Claude Code providers and accounts;
+  - `codex` on `PATH` for Codex providers and accounts;
+  - `agy` (Antigravity CLI) on `PATH` for Antigravity providers and accounts.
 
 ## Installation
 
@@ -171,6 +174,20 @@ szswap account login claude work          # opens claude: /login, then exit
 szswap account use claude work
 ```
 
+### Antigravity accounts
+
+```bash
+szswap account capture antigravity personal   # current agy login
+szswap account login antigravity work          # opens agy: /login, then exit
+szswap account use antigravity work
+```
+
+### Antigravity provider
+
+```bash
+szswap run agw --dir ~/project   # agy --settings <private file>, Gemini API key
+```
+
 In the TUI both are under **Accounts** (or press `s` on the provider dashboard).
 
 ## CLI Commands
@@ -179,21 +196,24 @@ In the TUI both are under **Accounts** (or press `s` on the provider dashboard).
 
 | Command | Applies to | Description |
 | --- | --- | --- |
-| `szswap` / `szswap ui [--mode home\|providers\|accounts]` | both | Launch the TUI, optionally skipping the mode menu |
+| `szswap` / `szswap ui [--mode home\|providers\|accounts]` | all | Launch the TUI, optionally skipping the mode menu |
 | `szswap sessions [--all] [--limit N]` | Codex | List Codex rollouts with owner account and UUID (`--all` = every folder) |
 | `szswap --version` | — | Print the version (useful after an update) |
 
-### Accounts — Claude Code & Codex
+### Accounts — Claude Code, Codex & Antigravity
 
 | Command | Description |
 | --- | --- |
-| `szswap account list [claude\|codex]` | List saved logins and mark the active one |
-| `szswap account capture <claude\|codex> <name>` | Save the login that is active right now |
-| `szswap account login <claude\|codex> <name>` | Sign in to another account and save it (`--device-auth` for Codex) |
-| `szswap account use <claude\|codex> <name>` | Switch to a saved login |
-| `szswap account remove <claude\|codex> <name>` | Delete a saved login |
+| `szswap account list [claude\|codex\|antigravity]` | List saved logins and mark the active one |
+| `szswap account capture <target> <name>` | Save the login that is active right now |
+| `szswap account login <target> <name>` | Sign in to another account and save it (`--device-auth` for Codex) |
+| `szswap account use <target> <name>` | Switch to a saved login |
+| `szswap account remove <target> <name>` | Delete a saved login |
 
-### Providers — Claude Code
+### Providers — Claude Code, Codex & Antigravity
+
+`run`/`fetch`/`key` work for every target; `use` is Claude Code only (the other
+targets are launch-only).
 
 | Command | Description |
 | --- | --- |
@@ -275,14 +295,44 @@ global hot-swap for Codex does not exist on purpose.
 Routers that only implement Chat Completions fail with 404s or empty streams;
 put a Responses-compatible gateway (for example LiteLLM) in front.
 
-## Accounts (Claude Code & Codex)
+## Antigravity providers (launch-only)
+
+Antigravity CLI (`agy`) can talk to any **Gemini-native** gateway
+(`POST /v1beta/models/{model}:streamGenerateContent`), not to OpenAI-only
+routers. szswap drives that mode for you:
+
+1. Providers → **+ Add Provider** → **Target: Antigravity**
+2. Base URL = gateway **origin** (no `/v1` or `/v1beta` suffix). It must expose
+   the Gemini API.
+3. Paste the key, **Fetch Models** (tries `/v1beta/models`, then an OpenAI-shaped
+   `/v1/models` list), set the **Default Antigravity Model** and a
+   **Permission Mode**.
+4. Map **Antigravity models** to provider model ids in the right-hand table —
+   each mapping becomes a `customModels` entry, so `/model` in `agy` lists the
+   Antigravity names while requests use the mapped model id.
+5. **▶ Launch** or `szswap run agw`.
+
+What a launch does:
+
+- writes `~/.szswap/profiles/antigravity/<id>/settings.json` (mode `0600`);
+- passes it with `--settings <path>`, so your real
+  `~/.gemini/antigravity-cli/settings.json` is never read or written;
+- sets `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL` in the child environment
+  (the key never lands in the settings file);
+- runs `agy` in your working directory; permission modes map to
+  `--mode accept-edits|auto|plan` or `--dangerously-skip-permissions`.
+
+The Desktop app / IDE cannot point at custom endpoints; this is CLI-only.
+`szswap use` refuses Antigravity providers (launch-only).
+
+## Accounts (Claude Code, Codex & Antigravity)
 
 Providers and accounts are independent:
 
 | | What it changes | Applies to |
 | --- | --- | --- |
-| Provider | API gateway, token, model mapping, permission mode | Claude Code |
-| Account | Which **subscription login** is active | Claude Code, Codex |
+| Provider | API gateway, token, model mapping, permission mode | Claude Code, Codex, Antigravity |
+| Account | Which **subscription login** is active | Claude Code, Codex, Antigravity |
 
 ### Adding and switching
 
@@ -333,6 +383,9 @@ The `*` in `szswap account list` marks the login that is active right now.
 - Shell variables (`OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`,
   `OPENAI_ACCESS_TOKEN`) can override the switched login; szswap warns if any are
   set.
+- Antigravity runs in two modes: a Google account login, or Gemini API-key mode
+  when `GEMINI_API_KEY` is set. Account switching only affects the Google login;
+  an exported `GEMINI_API_KEY`/`GOOGLE_GEMINI_BASE_URL` makes `agy` ignore it.
 - One ChatGPT email can belong to several workspaces; those are distinct accounts
   (matched by workspace id), so select by account id rather than email.
 - **Codex scopes sessions to the account that created them.** Each rollout file
@@ -534,6 +587,7 @@ cached_models = []
 | `~/.szswap/state.json` | pre-Hot-Swap values, restored by `use off` |
 | `~/.szswap/profiles/<id>/` | isolated Claude Code profiles for `run` |
 | `~/.szswap/profiles/codex/<id>/` | generated Codex provider config + model catalog for `run` (your `~/.codex` is untouched) |
+| `~/.szswap/profiles/antigravity/<id>/` | generated `agy` settings for `run` (your `~/.gemini` is untouched) |
 | `~/.szswap/venv/` | private Python env used by the npm/bun wrapper |
 | `$CODEX_HOME/sessions/` | Codex rollouts (read-only for szswap; Codex scopes them per account) |
 
@@ -548,7 +602,10 @@ cached_models = []
 | Claude Code ignores the switched account | Restart sessions / the IDE tab; macOS Keychain cache expires shortly |
 | Pasting an API key is rejected | That field takes the **variable name**; paste the key into **API Key** instead |
 | Codex provider returns 404s or an empty stream | The router must speak the OpenAI Responses API (`wire_api = "responses"`); Chat-Completions-only routers need a translating gateway |
-| `szswap use` refuses a Codex provider | Codex providers are launch-only by design; use `szswap run <provider>` |
+| `szswap use` refuses a Codex/Antigravity provider | Those providers are launch-only by design; use `szswap run <provider>` |
+| Antigravity gateway returns 404 | `agy` needs a Gemini-native `/v1beta` endpoint; OpenAI-only routers do not work. Base URL must be the origin |
+| Antigravity account switch has no effect | `GEMINI_API_KEY` is exported, so `agy` runs in API-key mode; unset it and restart `agy` |
+| Antigravity account switching errors on Linux/Windows | Only macOS Keychain is supported for now |
 | `szswap` opens the provider dashboard instead of the menu | You used `szswap ui --mode providers`; bare `szswap` shows the menu |
 
 ## Updating
@@ -578,6 +635,7 @@ rm -rf ~/.szswap/venv && szswap --version
 - Login snapshots live in `~/.szswap/accounts/` with mode `0600`. They contain the same access/refresh tokens as the live login, so treat that directory like a password store.
 - **Mode A (`szswap run`)** injects the token through the process environment only; it is never written into the profile's `settings.json`.
 - **Codex providers** are launch-only: the generated profile config contains the `env_key` *name*, never the key, and the real `~/.codex/config.toml` / `auth.json` are not modified.
+- **Antigravity providers** pass the key through `GEMINI_API_KEY` only; the generated `--settings` file contains no secret and your real `~/.gemini` settings are untouched.
 - **Mode B (`szswap use`)** writes the resolved token into `~/.claude/settings.json` (`env.ANTHROPIC_AUTH_TOKEN` or `env.ANTHROPIC_API_KEY`) as required by Claude Code's settings file, and sets the file mode to `0600`.
 - **Account switching** writes `~/.codex/auth.json` / the Claude credential store with mode `0600`, and the macOS Keychain item the way Claude Code itself writes it (secret passed over stdin as hex, never in argv).
 - Before the first Hot-Swap, the previous `env` / `modelOverrides` / `permissions.defaultMode` values are snapshotted to `~/.szswap/state.json` (mode `0600`). `szswap use off` restores them exactly.

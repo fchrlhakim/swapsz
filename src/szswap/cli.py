@@ -25,6 +25,7 @@ from szswap.config import (
     ProviderConfig,
     check_env_status,
     default_env_name,
+    resolve_env_var,
     delete_secret,
     env_value_source,
     load_config,
@@ -36,10 +37,11 @@ from szswap.engine import (
     apply_hotswap,
     get_status,
     restore_anthropic,
+    run_antigravity_isolated,
     run_codex_isolated,
     run_isolated,
 )
-from szswap.fetcher import FetchError, fetch_models
+from szswap.fetcher import FetchError, fetch_gemini_models, fetch_models
 from szswap.sessions import SessionError, list_codex_sessions
 from szswap.tui import LaunchRequest, SzSwapApp
 
@@ -68,6 +70,8 @@ def _cmd_ui(mode: str = "home") -> int:
         provider = _require_provider(cfg, result.provider_id)
         if provider.target == "codex":
             return run_codex_isolated(provider, cwd=result.cwd)
+        if provider.target == "antigravity":
+            return run_antigravity_isolated(provider, cwd=result.cwd)
         return run_isolated(provider, cfg, cwd=result.cwd)
     return 0
 
@@ -79,6 +83,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
     cwd = Path(args.dir).expanduser() if args.dir else None
     if provider.target == "codex":
         return run_codex_isolated(provider, cwd=cwd, codex_args=forwarded)
+    if provider.target == "antigravity":
+        return run_antigravity_isolated(provider, cwd=cwd, agy_args=forwarded)
     return run_isolated(provider, cfg, cwd=cwd, claude_args=forwarded)
 
 
@@ -94,10 +100,10 @@ def _cmd_use(args: argparse.Namespace) -> int:
 
     cfg = load_config()
     provider = _require_provider(cfg, target)
-    if provider.target == "codex":
+    if provider.target != "claude":
         raise ConfigError(
-            f"Provider '{provider.id}' targets Codex and is launch-only. "
-            f"Run `szswap run {provider.id}` (hot-swap would rewrite ~/.codex)."
+            f"Provider '{provider.id}' targets {provider.target} and is launch-only. "
+            f"Run `szswap run {provider.id}` instead of hot-swapping."
         )
     settings_path = apply_hotswap(provider)
     print(f"Hot-Swap ON: '{provider.id}' ({provider.display_name}).")
@@ -146,12 +152,16 @@ def _cmd_status() -> int:
 def _cmd_fetch(args: argparse.Namespace) -> int:
     cfg = load_config()
     provider = _require_provider(cfg, args.provider)
-    result = fetch_models(
-        base_url=provider.base_url,
-        auth_mode=provider.auth_mode,
-        auth_env=provider.auth_env,
-        models_endpoint=provider.models_endpoint,
-    )
+    if provider.target == "antigravity":
+        token = resolve_env_var(provider.auth_env) or ""
+        result = fetch_gemini_models(provider.base_url, token)
+    else:
+        result = fetch_models(
+            base_url=provider.base_url,
+            auth_mode=provider.auth_mode,
+            auth_env=provider.auth_env,
+            models_endpoint=provider.models_endpoint,
+        )
     provider.cached_models = list(result.models)
     save_config(cfg)
 
@@ -226,6 +236,12 @@ def _cmd_account(args: argparse.Namespace) -> int:
             print(
                 "Codex will open its sign-in flow in a separate CODEX_HOME; "
                 "the current login stays untouched.",
+                file=sys.stderr,
+            )
+        elif args.target == "antigravity":
+            print(
+                "Antigravity CLI will open. Use /login with the other Google account, "
+                "then exit; the new login is saved afterwards.",
                 file=sys.stderr,
             )
         else:
@@ -335,7 +351,7 @@ def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="szswap",
-        description="Provider & account switcher for Claude Code and Codex",
+        description="Provider & account switcher for Claude Code, Codex and Antigravity",
     )
     parser.add_argument("--version", action="version", version=f"szswap {__version__}")
     sub = parser.add_subparsers(dest="command")

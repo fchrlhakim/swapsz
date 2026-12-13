@@ -14,6 +14,7 @@ from textual.widgets import Button, DataTable, Input, Label, Select, Static
 from rich.text import Text
 
 from szswap.accounts import (
+    TARGET_ANTIGRAVITY,
     TARGET_CLAUDE,
     TARGET_CODEX,
     TARGET_LABELS,
@@ -36,6 +37,7 @@ from szswap.sessions import (
 TARGET_OPTIONS: list[tuple[str, str]] = [
     (TARGET_LABELS[TARGET_CLAUDE], TARGET_CLAUDE),
     (TARGET_LABELS[TARGET_CODEX], TARGET_CODEX),
+    (TARGET_LABELS[TARGET_ANTIGRAVITY], TARGET_ANTIGRAVITY),
 ]
 
 SCREEN_CSS = """
@@ -556,6 +558,11 @@ class AccountsScreen(Screen[None]):
             notice = (
                 "Codex will open its sign-in flow in a separate CODEX_HOME; "
                 "the current login stays untouched."
+            )
+        elif target == TARGET_ANTIGRAVITY:
+            notice = (
+                "Antigravity CLI will open. Use /login with the other Google account, "
+                "then exit."
             )
         else:
             notice = (

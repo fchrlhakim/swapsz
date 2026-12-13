@@ -152,7 +152,7 @@ class HomeScreen(Screen[None]):
         with Horizontal(id="home-header"):
             yield Static("[bold #60A5FA]szSwap[/]", id="home-brand", markup=True)
             yield Static(
-                "Providers for Claude Code · account switching for Claude Code and Codex",
+                "Providers · account switching for Claude Code, Codex, Antigravity",
                 id="home-sub",
                 markup=False,
             )

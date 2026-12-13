@@ -177,6 +177,101 @@ async def fetch_models_async(
             await active_client.aclose()
 
 
+def _parse_gemini_payload(payload: object) -> list[str]:
+    if not isinstance(payload, dict) or not isinstance(payload.get("models"), list):
+        raise FetchError("Unexpected Gemini models payload: expected a 'models' list.")
+    models: list[str] = []
+    seen: set[str] = set()
+    for item in payload["models"]:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name") or item.get("id")
+        if not isinstance(name, str):
+            continue
+        model_id = name.strip()
+        if model_id.startswith("models/"):
+            model_id = model_id[len("models/") :]
+        if model_id and model_id not in seen:
+            seen.add(model_id)
+            models.append(model_id)
+    return models
+
+
+async def fetch_gemini_models_async(
+    base_url: str,
+    token: str,
+    timeout: float = 15.0,
+    client: httpx.AsyncClient | None = None,
+) -> FetchResult:
+    """Fetch models from a Gemini-native gateway, with an OpenAI endpoint fallback."""
+    try:
+        base = validate_base_url(base_url)
+    except ConfigError as exc:
+        raise FetchError(str(exc)) from None
+    if not token:
+        raise FetchError("Gemini API key is empty.")
+
+    headers = {"x-goog-api-key": token, "Accept": "application/json"}
+    gemini_url = f"{base}/v1beta/models"
+    openai_url = f"{base}/v1/models"
+    owns_client = client is None
+    active_client = client if client is not None else httpx.AsyncClient(timeout=timeout)
+    try:
+        try:
+            response = await active_client.get(
+                gemini_url, headers=headers, params={"key": token}, timeout=timeout
+            )
+        except httpx.HTTPError as exc:
+            raise FetchError(_sanitize_error(f"Request to {gemini_url} failed: {exc}", token)) from None
+
+        if response.status_code == 200:
+            try:
+                payload = response.json()
+                return FetchResult(
+                    models=_parse_gemini_payload(payload),
+                    endpoint_used=gemini_url,
+                    status_code=response.status_code,
+                )
+            except (ValueError, FetchError):
+                pass
+
+        # Some routers only expose the OpenAI-shaped list.
+        try:
+            response = await active_client.get(
+                openai_url,
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                timeout=timeout,
+            )
+        except httpx.HTTPError as exc:
+            raise FetchError(_sanitize_error(f"Request to {openai_url} failed: {exc}", token)) from None
+        if response.status_code >= 400:
+            snippet = response.text[:200].strip()
+            message = f"HTTP {response.status_code} from {gemini_url} and {openai_url}"
+            if snippet:
+                message = f"{message}: {snippet}"
+            raise FetchError(_sanitize_error(message, token))
+        try:
+            payload = response.json()
+        except ValueError:
+            raise FetchError(f"Invalid JSON response from {openai_url}.") from None
+        return FetchResult(
+            models=parse_models_payload(payload),
+            endpoint_used=openai_url,
+            status_code=response.status_code,
+        )
+    finally:
+        if owns_client:
+            await active_client.aclose()
+
+
+def fetch_gemini_models(
+    base_url: str,
+    token: str,
+    timeout: float = 15.0,
+) -> FetchResult:
+    return asyncio.run(fetch_gemini_models_async(base_url, token, timeout=timeout))
+
+
 def fetch_models(
     base_url: str,
     auth_mode: str,

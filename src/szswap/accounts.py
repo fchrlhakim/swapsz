@@ -37,11 +37,13 @@ from szswap.config import get_claude_dir, get_szswap_dir
 
 TARGET_CLAUDE = "claude"
 TARGET_CODEX = "codex"
-TARGETS: tuple[str, ...] = (TARGET_CLAUDE, TARGET_CODEX)
+TARGET_ANTIGRAVITY = "antigravity"
+TARGETS: tuple[str, ...] = (TARGET_CLAUDE, TARGET_CODEX, TARGET_ANTIGRAVITY)
 
 TARGET_LABELS: dict[str, str] = {
     TARGET_CLAUDE: "Claude Code",
     TARGET_CODEX: "Codex",
+    TARGET_ANTIGRAVITY: "Antigravity",
 }
 
 _ACCOUNT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
@@ -49,6 +51,8 @@ _LOGIN_TMP_PREFIX = ".login-"
 # Mirrors Claude Code's macOS keychain storage (see its
 # utils/secureStorage/macOsKeychainStorage.ts).
 CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials"
+ANTIGRAVITY_KEYCHAIN_SERVICE = "gemini"
+ANTIGRAVITY_KEYCHAIN_ACCOUNT = "antigravity"
 _SECURITY = "/usr/bin/security"
 _SECURITY_TIMEOUT = 10.0
 _SECURITY_STDIN_LIMIT = 4096 - 64
@@ -64,6 +68,10 @@ _CLAUDE_OVERRIDE_ENV: tuple[str, ...] = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_BASE_URL",
+)
+_ANTIGRAVITY_OVERRIDE_ENV: tuple[str, ...] = (
+    "GEMINI_API_KEY",
+    "GOOGLE_GEMINI_BASE_URL",
 )
 
 
@@ -214,17 +222,20 @@ def _keychain_account_name() -> str:
         return "claude-code-user"
 
 
-def _keychain_read() -> str:
+def _keychain_read(
+    service: str = CLAUDE_KEYCHAIN_SERVICE, account: str | None = None
+) -> str:
+    resolved_account = account or _keychain_account_name()
     try:
         result = subprocess.run(
             [
                 _SECURITY,
                 "find-generic-password",
                 "-a",
-                _keychain_account_name(),
+                resolved_account,
                 "-w",
                 "-s",
-                CLAUDE_KEYCHAIN_SERVICE,
+                service,
             ],
             capture_output=True,
             text=True,
@@ -236,20 +247,25 @@ def _keychain_read() -> str:
     if result.returncode == 0:
         return result.stdout.removesuffix("\n")
     if result.returncode == 44:
-        raise AccountError("Claude Code is not logged in (no Keychain credential found).")
+        raise AccountError(
+            f"No saved login: Keychain item '{service}/{resolved_account}' "
+            "was not found (not logged in)."
+        )
     raise AccountError(
-        f"Could not read the Claude Code Keychain item (rc={result.returncode}): "
-        f"{result.stderr.strip()}"
+        f"Could not read the Keychain item '{service}/{resolved_account}' "
+        f"(rc={result.returncode}): {result.stderr.strip()}"
     )
 
 
-def _keychain_write(value: str) -> None:
-    """Create or replace the Keychain item the way Claude Code does."""
+def _keychain_write(
+    value: str, service: str = CLAUDE_KEYCHAIN_SERVICE, account: str | None = None
+) -> None:
+    """Create or replace a Keychain generic-password item."""
     hex_value = value.encode("utf-8").hex()
-    account = _keychain_account_name()
+    account_name = account or _keychain_account_name()
     command = (
-        f'add-generic-password -U -a "{account}" '
-        f'-s "{CLAUDE_KEYCHAIN_SERVICE}" -X {hex_value}\n'
+        f'add-generic-password -U -a "{account_name}" '
+        f'-s "{service}" -X {hex_value}\n'
     )
     try:
         if len(command.encode("utf-8")) <= _SECURITY_STDIN_LIMIT:
@@ -268,9 +284,9 @@ def _keychain_write(value: str) -> None:
                     "add-generic-password",
                     "-U",
                     "-a",
-                    account,
+                    account_name,
                     "-s",
-                    CLAUDE_KEYCHAIN_SERVICE,
+                    service,
                     "-X",
                     hex_value,
                 ],
@@ -283,8 +299,8 @@ def _keychain_write(value: str) -> None:
         raise AccountError(f"Could not write the macOS Keychain: {exc}") from exc
     if result.returncode != 0:
         raise AccountError(
-            f"Could not update the Claude Code Keychain item (rc={result.returncode}): "
-            f"{result.stderr.strip()}"
+            f"Could not update the Keychain item '{service}/{account_name}' "
+            f"(rc={result.returncode}): {result.stderr.strip()}"
         )
 
 
@@ -324,6 +340,26 @@ def _read_claude_oauth_account() -> dict[str, Any] | None:
         return None
     oauth = data.get("oauthAccount") if isinstance(data, dict) else None
     return oauth if isinstance(oauth, dict) else None
+
+
+def _antigravity_credentials_read() -> str:
+    if not _use_keychain():
+        raise AccountError(
+            "Antigravity account switching is currently macOS-only (Keychain)."
+        )
+    return _keychain_read(ANTIGRAVITY_KEYCHAIN_SERVICE, ANTIGRAVITY_KEYCHAIN_ACCOUNT)
+
+
+def _antigravity_credentials_write(value: str) -> None:
+    if not _use_keychain():
+        raise AccountError(
+            "Antigravity account switching is currently macOS-only (Keychain)."
+        )
+    _keychain_write(value, ANTIGRAVITY_KEYCHAIN_SERVICE, ANTIGRAVITY_KEYCHAIN_ACCOUNT)
+
+
+def _antigravity_identity(raw: str) -> str:
+    return f"blob:{_sha256(raw)[:16]}"
 
 
 def _write_claude_oauth_account(oauth: dict[str, Any] | None) -> None:
@@ -480,6 +516,16 @@ def _capture_current(target: str) -> _Payload:
             meta={"oauth_account": oauth} if oauth else {},
         )
 
+    if target == TARGET_ANTIGRAVITY:
+        raw = _antigravity_credentials_read()
+        return _Payload(
+            credentials=raw,
+            identity=_antigravity_identity(raw),
+            email=None,
+            plan=None,
+            meta={},
+        )
+
     raw = _codex_read()
     meta = _codex_metadata(raw)
     return _Payload(
@@ -495,6 +541,9 @@ def _apply_payload(target: str, credentials: str, meta: dict[str, Any]) -> None:
     if target == TARGET_CLAUDE:
         _claude_credentials_write(credentials)
         _write_claude_oauth_account(meta.get("oauth_account"))
+        return
+    if target == TARGET_ANTIGRAVITY:
+        _antigravity_credentials_write(credentials)
         return
     _codex_write(credentials)
 
@@ -559,6 +608,11 @@ def _current_identity(target: str) -> str | None:
     if target == TARGET_CLAUDE:
         oauth = _read_claude_oauth_account()
         return _claude_identity(oauth, "") if oauth else None
+    if target == TARGET_ANTIGRAVITY:
+        try:
+            return _antigravity_identity(_antigravity_credentials_read())
+        except AccountError:
+            return None
     try:
         return _capture_current(target).identity
     except AccountError:
@@ -661,7 +715,12 @@ def _codex_daemon_running() -> bool:
 def activation_warnings(target: str) -> list[str]:
     """Shell variables and background processes that could override the account."""
     validate_target(target)
-    names = _CODEX_OVERRIDE_ENV if target == TARGET_CODEX else _CLAUDE_OVERRIDE_ENV
+    if target == TARGET_CODEX:
+        names = _CODEX_OVERRIDE_ENV
+    elif target == TARGET_ANTIGRAVITY:
+        names = _ANTIGRAVITY_OVERRIDE_ENV
+    else:
+        names = _CLAUDE_OVERRIDE_ENV
     found = [name for name in names if os.environ.get(name)]
 
     warnings: list[str] = []
@@ -671,6 +730,11 @@ def activation_warnings(target: str) -> list[str]:
             warnings.append(
                 f"{joined} is set in this shell and can override the Codex login. "
                 "Unset it (or start Codex from a clean shell) to use the switched account."
+            )
+        elif target == TARGET_ANTIGRAVITY:
+            warnings.append(
+                f"{joined} is set, so agy runs in Gemini API-key mode and ignores the "
+                "Google account login. Unset it to use the switched account."
             )
         else:
             warnings.append(
@@ -853,6 +917,18 @@ def _codex_login_payload(*, device_auth: bool = False) -> _Payload:
         shutil.rmtree(temp_home, ignore_errors=True)
 
 
+def _antigravity_login_payload() -> _Payload:
+    binary = _resolve_binary("agy", "agy.exe")
+    env = dict(os.environ)
+    for name in _ANTIGRAVITY_OVERRIDE_ENV:
+        env.pop(name, None)
+    try:
+        subprocess.run([binary], env=env, check=False)
+    except OSError as exc:
+        raise AccountError(f"Could not run '{binary}': {exc}") from exc
+    return _capture_current(TARGET_ANTIGRAVITY)
+
+
 def _claude_login_payload() -> _Payload:
     binary = _resolve_binary("claude", "claude.cmd", "claude.exe")
     env = dict(os.environ)
@@ -883,6 +959,8 @@ def login_capture(
     validate_target(target)
     if target == TARGET_CODEX:
         payload = _codex_login_payload(device_auth=device_auth)
+    elif target == TARGET_ANTIGRAVITY:
+        payload = _antigravity_login_payload()
     else:
         payload = _claude_login_payload()
     return _store_payload(target, payload, label, account_id, overwrite=overwrite)

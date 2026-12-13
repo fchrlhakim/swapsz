@@ -21,7 +21,7 @@ class ConfigError(ValueError):
 
 
 AUTH_MODES: tuple[str, ...] = ("bearer", "x-api-key")
-PROVIDER_TARGETS: tuple[str, ...] = ("claude", "codex")
+PROVIDER_TARGETS: tuple[str, ...] = ("claude", "codex", "antigravity")
 
 PERMISSION_MODES: tuple[str, ...] = ("default", "acceptEdits", "plan", "bypassPermissions")
 CODEX_PERMISSION_MODES: tuple[str, ...] = ("read-only", "workspace-write", "danger-full-access", "ask-on-request", "ask-never", "bypass")
@@ -124,6 +124,20 @@ def validate_provider_target(target: str) -> str:
     return cleaned
 
 
+_ANTIGRAVITY_PERMISSION_ALIASES: dict[str, str] = {
+    "": "",
+    "inherit": "",
+    "none": "",
+    "default": "",
+    "accept-edits": "accept-edits",
+    "acceptedits": "accept-edits",
+    "accept_edits": "accept-edits",
+    "auto": "auto",
+    "plan": "plan",
+    "bypass": "bypass",
+    "yolo": "bypass",
+}
+
 _CODEX_PERMISSION_ALIASES: dict[str, str] = {
     "": "",
     "inherit": "",
@@ -147,6 +161,13 @@ _CODEX_PERMISSION_ALIASES: dict[str, str] = {
 def validate_permission_mode(mode: str, target: str = "claude") -> str:
     """Normalize a permission mode for the provider's target; '' means inherit."""
     key = (mode or "").strip().lower()
+    if target == "antigravity":
+        if key not in _ANTIGRAVITY_PERMISSION_ALIASES:
+            raise ConfigError(
+                "Antigravity permission mode must be one of: inherit, accept-edits, "
+                "auto, plan, bypass."
+            )
+        return _ANTIGRAVITY_PERMISSION_ALIASES[key]
     if target == "codex":
         if key not in _CODEX_PERMISSION_ALIASES:
             raise ConfigError(
@@ -188,10 +209,9 @@ class ProviderConfig:
         self.models_endpoint = (self.models_endpoint or "").strip() or "/v1/models"
         self.default_model = (self.default_model or "").strip()
         self.target = validate_provider_target(self.target)
-        if self.target == "codex" and self.auth_mode != "bearer":
+        if self.target in ("codex", "antigravity") and self.auth_mode != "bearer":
             raise ConfigError(
-                "Codex providers must use auth_mode='bearer': Codex sends the key "
-                "from env_key as a Bearer token."
+                f"{self.target.title()} providers must use auth_mode='bearer'."
             )
         self.permission_mode = validate_permission_mode(self.permission_mode, self.target)
 

@@ -1,4 +1,4 @@
-"""szSwap: provider & account switcher for Claude Code and Codex."""
+"""szSwap: provider & account switcher for Claude Code, Codex and Antigravity."""
 
 __version__ = "0.1.0"
 
