@@ -17,9 +17,11 @@ from szswap.accounts import (
     AccountError,
     activate_account,
     activation_warnings,
+    accounts_root,
     capture_account,
     find_account,
     list_accounts,
+    login_capture,
     remove_account,
 )
 from szswap.cli import main
@@ -291,6 +293,116 @@ def test_keychain_not_found_is_a_clear_error(monkeypatch: pytest.MonkeyPatch) ->
 
 
 # ---------------------------------------------------------------------------
+# Sign-in flow (add a new login without leaving the TUI)
+# ---------------------------------------------------------------------------
+
+
+def _fake_codex_binary(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        accounts.shutil,
+        "which",
+        lambda name: "/usr/bin/codex" if name.startswith("codex") else None,
+    )
+
+
+def test_codex_login_uses_a_throwaway_home(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current = _write_codex_auth(env["codex"], "current@example.com", "acc-current", "tok-current")
+    seen: dict[str, object] = {}
+
+    def fake_run(cmd, env=None, check=False, **kwargs):  # type: ignore[no-untyped-def]
+        command_env = dict(env or {})
+        home = Path(command_env["CODEX_HOME"])
+        seen["cmd"] = list(cmd)
+        seen["env"] = command_env
+        seen["config"] = (home / "config.toml").read_text(encoding="utf-8")
+        (home / "auth.json").write_text(
+            _auth_payload("new@example.com", "acc-new", "tok-new"), encoding="utf-8"
+        )
+        return subprocess.CompletedProcess(cmd, 0)
+
+    _fake_codex_binary(monkeypatch)
+    monkeypatch.setattr(accounts.subprocess, "run", fake_run)
+    monkeypatch.setenv("OPENAI_API_KEY", "must-not-leak")
+
+    record = login_capture("codex", "work")
+
+    assert record.email == "new@example.com"
+    assert seen["cmd"] == ["/usr/bin/codex", "login"]
+    assert seen["env"]["CODEX_HOME"] != str(env["codex"])  # type: ignore[index]
+    assert "OPENAI_API_KEY" not in seen["env"]  # type: ignore[operator]
+    assert 'cli_auth_credentials_store = "file"' in seen["config"]  # type: ignore[operator]
+
+    # The live login is untouched; the new one is only a saved snapshot.
+    assert json.loads(current.read_text(encoding="utf-8"))["tokens"]["access_token"] == "tok-current"
+    assert [r.account_id for r in list_accounts("codex")] == ["work"]
+
+    leftovers = [p for p in (accounts_root() / "codex").iterdir() if p.name.startswith(".login-")]
+    assert leftovers == []
+
+
+def test_codex_login_failure_saves_nothing(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_codex_binary(monkeypatch)
+    monkeypatch.setattr(
+        accounts.subprocess,
+        "run",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 1),
+    )
+    with pytest.raises(AccountError, match="exited with code 1"):
+        login_capture("codex", "work")
+    assert list_accounts("codex") == []
+
+
+def test_codex_login_without_auth_file_is_an_error(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_codex_binary(monkeypatch)
+    monkeypatch.setattr(
+        accounts.subprocess,
+        "run",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0),
+    )
+    with pytest.raises(AccountError, match="without saving"):
+        login_capture("codex", "work")
+
+
+def test_login_requires_the_cli_on_path(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(accounts.shutil, "which", lambda name: None)
+    with pytest.raises(AccountError, match="not found on PATH"):
+        login_capture("codex", "work")
+
+
+def test_claude_login_runs_the_cli_then_captures(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+    claude_dir = env["claude"]
+
+    def fake_run(cmd, env=None, check=False, **kwargs):  # type: ignore[no-untyped-def]
+        seen["env"] = dict(env or {})
+        _write_claude_state(claude_dir, "second@example.com", "tok-second", "uuid-2")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(
+        accounts.shutil,
+        "which",
+        lambda name: "/usr/bin/claude" if name.startswith("claude") else None,
+    )
+    monkeypatch.setattr(accounts.subprocess, "run", fake_run)
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "must-not-leak")
+
+    record = login_capture("claude", "second")
+
+    assert record.email == "second@example.com"
+    assert "ANTHROPIC_AUTH_TOKEN" not in seen["env"]  # type: ignore[operator]
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -344,9 +456,69 @@ def test_cli_account_keyring_guidance(
     assert "cli_auth_credentials_store" in capsys.readouterr().err
 
 
+def test_cli_account_login(
+    env: dict[str, Path],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_run(cmd, env=None, check=False, **kwargs):  # type: ignore[no-untyped-def]
+        home = Path(dict(env or {})["CODEX_HOME"])
+        (home / "auth.json").write_text(
+            _auth_payload("new@example.com", "acc-new", "tok-new"), encoding="utf-8"
+        )
+        return subprocess.CompletedProcess(cmd, 0)
+
+    _fake_codex_binary(monkeypatch)
+    monkeypatch.setattr(accounts.subprocess, "run", fake_run)
+
+    assert main(["account", "login", "codex", "work"]) == 0
+    output = capsys.readouterr().out
+    assert "Saved Codex account 'work'" in output
+    assert "new@example.com" in output
+
+
 # ---------------------------------------------------------------------------
 # TUI
 # ---------------------------------------------------------------------------
+
+
+async def test_accounts_screen_add_via_login(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from szswap.accounts_tui import AccountsScreen
+    from szswap.tui import SzSwapApp
+
+    def fake_run(cmd, env=None, check=False, **kwargs):  # type: ignore[no-untyped-def]
+        home = Path(dict(env or {})["CODEX_HOME"])
+        (home / "auth.json").write_text(
+            _auth_payload("new@example.com", "acc-new", "tok-new"), encoding="utf-8"
+        )
+        return subprocess.CompletedProcess(cmd, 0)
+
+    _fake_codex_binary(monkeypatch)
+    monkeypatch.setattr(accounts.subprocess, "run", fake_run)
+
+    app = SzSwapApp(initial_mode="providers")
+    async with app.run_test(size=(140, 46)) as pilot:
+        await pilot.pause()
+        await pilot.press("s")
+        await pilot.pause()
+        assert isinstance(app.screen, AccountsScreen)
+
+        app.screen.query_one("#sel-account-target", Select).value = "codex"
+        await pilot.pause()
+
+        await pilot.click("#btn-account-login")
+        await pilot.pause()
+        app.screen.query_one("#inp-account-name", Input).value = "work"
+        await pilot.pause()
+        await pilot.click("#btn-account-name-ok")
+        await pilot.pause()
+
+        table = app.screen.query_one("#acc-table", DataTable)
+        assert table.row_count == 1
+
+    assert [r.account_id for r in list_accounts("codex")] == ["work"]
 
 
 async def test_accounts_screen_captures_current_login(env: dict[str, Path]) -> None:

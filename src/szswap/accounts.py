@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+import tomli_w
 
 from szswap.config import get_claude_dir, get_szswap_dir
 
@@ -659,6 +662,18 @@ def capture_account(
     overwrite: bool = False,
 ) -> AccountRecord:
     """Save the login that is active right now under a name."""
+    payload = _capture_current(target)
+    return _store_payload(target, payload, label, account_id, overwrite=overwrite)
+
+
+def _store_payload(
+    target: str,
+    payload: _Payload,
+    label: str,
+    account_id: str | None,
+    *,
+    overwrite: bool = False,
+) -> AccountRecord:
     validate_target(target)
     name = label.strip()
     if not name:
@@ -666,8 +681,6 @@ def capture_account(
     slug = validate_account_id(account_id) if account_id else _slugify(name)
     if not slug:
         raise AccountError("Account name must contain letters or digits.")
-
-    payload = _capture_current(target)
 
     existing = _read_record(target, slug)
     if existing is not None and not overwrite:
@@ -705,6 +718,117 @@ def capture_account(
     )
     _write_record(record, payload.credentials)
     return record
+
+
+# ---------------------------------------------------------------------------
+# Sign in to a new account without leaving the current one behind
+# ---------------------------------------------------------------------------
+
+
+def _codex_temp_config() -> str:
+    """Copy the main Codex config but force the file credential store."""
+    main = get_codex_home() / "config.toml"
+    data: dict[str, Any] = {}
+    if main.is_file():
+        try:
+            loaded = tomllib.loads(main.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, tomllib.TOMLDecodeError):
+            data = {}
+    data["cli_auth_credentials_store"] = "file"
+    try:
+        return tomli_w.dumps(data)
+    except (TypeError, ValueError):  # pragma: no cover - exotic config values
+        return 'cli_auth_credentials_store = "file"\n'
+
+
+def _resolve_binary(*names: str) -> str:
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return found
+    raise AccountError(f"'{names[0]}' was not found on PATH.")
+
+
+def _codex_login_payload(*, device_auth: bool = False) -> _Payload:
+    binary = _resolve_binary("codex", "codex.cmd", "codex.exe")
+    root = accounts_root() / TARGET_CODEX
+    root.mkdir(parents=True, exist_ok=True)
+    temp_home = Path(tempfile.mkdtemp(prefix=".login-", dir=root))
+    try:
+        (temp_home / "config.toml").write_text(_codex_temp_config(), encoding="utf-8")
+        (temp_home / "config.toml").chmod(0o600)
+
+        env = dict(os.environ)
+        for name in _CODEX_OVERRIDE_ENV:
+            env.pop(name, None)
+        env["CODEX_HOME"] = str(temp_home)
+
+        command = [binary, "login"]
+        if device_auth:
+            command.append("--device-auth")
+        try:
+            result = subprocess.run(command, env=env, check=False)
+        except OSError as exc:
+            raise AccountError(f"Could not run '{binary}': {exc}") from exc
+        if result.returncode != 0:
+            raise AccountError(
+                f"`codex login` exited with code {result.returncode}; nothing was saved."
+            )
+
+        auth_file = temp_home / "auth.json"
+        if not auth_file.is_file():
+            raise AccountError(
+                "Codex finished without saving a login. Try again, or run "
+                f"`CODEX_HOME={temp_home} codex login --device-auth` manually."
+            )
+        raw = auth_file.read_text(encoding="utf-8")
+        meta = _codex_metadata(raw)
+        return _Payload(
+            credentials=raw,
+            identity=_codex_identity(raw),
+            email=meta.get("email"),
+            plan=meta.get("plan"),
+            meta={},
+        )
+    finally:
+        shutil.rmtree(temp_home, ignore_errors=True)
+
+
+def _claude_login_payload() -> _Payload:
+    binary = _resolve_binary("claude", "claude.cmd", "claude.exe")
+    env = dict(os.environ)
+    for name in _CLAUDE_OVERRIDE_ENV:
+        env.pop(name, None)
+    try:
+        subprocess.run([binary], env=env, check=False)
+    except OSError as exc:
+        raise AccountError(f"Could not run '{binary}': {exc}") from exc
+    payload = _capture_current(TARGET_CLAUDE)
+    return payload
+
+
+def login_capture(
+    target: str,
+    label: str,
+    account_id: str | None = None,
+    *,
+    device_auth: bool = False,
+    overwrite: bool = False,
+) -> AccountRecord:
+    """Sign in to another account and save it, leaving the current login alone.
+
+    Codex runs `codex login` in a throwaway ``CODEX_HOME`` (file store), so the
+    active login is never signed out. Claude Code opens the CLI; sign in with
+    ``/login`` there and exit, then the new login is captured.
+    """
+    validate_target(target)
+    if target == TARGET_CODEX:
+        payload = _codex_login_payload(device_auth=device_auth)
+    else:
+        payload = _claude_login_payload()
+    return _store_payload(target, payload, label, account_id, overwrite=overwrite)
 
 
 def sync_current(target: str) -> AccountRecord | None:
@@ -801,6 +925,7 @@ __all__ = [
     "find_account",
     "get_codex_home",
     "list_accounts",
+    "login_capture",
     "remove_account",
     "sync_current",
     "validate_account_id",

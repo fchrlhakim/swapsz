@@ -15,6 +15,7 @@ from szswap.accounts import (
     activation_warnings,
     capture_account,
     list_accounts,
+    login_capture,
     remove_account,
 )
 from szswap.config import (
@@ -208,6 +209,34 @@ def _cmd_account(args: argparse.Namespace) -> int:
             print(f"  Account: {record.email}")
         return 0
 
+    if action == "login":
+        if args.target == "codex":
+            print(
+                "Codex will open its sign-in flow in a separate CODEX_HOME; "
+                "the current login stays untouched.",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "Claude Code will open. Type /login, sign in with the other account, "
+                "then exit; the new login is saved afterwards.",
+                file=sys.stderr,
+            )
+        record = login_capture(
+            args.target,
+            args.name,
+            args.id,
+            device_auth=getattr(args, "device_auth", False),
+            overwrite=args.overwrite,
+        )
+        print(
+            f"Saved {TARGET_LABELS[record.target]} account '{record.account_id}'"
+            f" ({record.label})."
+        )
+        if record.email:
+            print(f"  Account: {record.email}")
+        return 0
+
     if action == "use":
         record = activate_account(
             args.target,
@@ -317,6 +346,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_account_capture.add_argument("name", help="Short name, e.g. work or personal")
     p_account_capture.add_argument("--id", dest="id", default=None, help="Override the account id")
     p_account_capture.add_argument("--overwrite", action="store_true")
+
+    p_account_login = account_sub.add_parser(
+        "login", help="Sign in to another account and save it"
+    )
+    p_account_login.add_argument("target", choices=TARGETS)
+    p_account_login.add_argument("name", help="Short name, e.g. work")
+    p_account_login.add_argument("--id", dest="id", default=None)
+    p_account_login.add_argument(
+        "--device-auth",
+        action="store_true",
+        help="Codex only: use device-code login when no browser is available",
+    )
+    p_account_login.add_argument("--overwrite", action="store_true")
 
     p_account_use = account_sub.add_parser("use", help="Switch to a saved account")
     p_account_use.add_argument("target", choices=TARGETS)

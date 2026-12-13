@@ -110,6 +110,7 @@ npm pack                     # szswap-<version>.tgz for the npm/bun wrapper
 | `szswap key set\|clear <provider>` | Store (prompted) or remove an API key in `~/.szswap/secrets.json` |
 | `szswap account list [claude\|codex]` | List saved logins and mark the active one |
 | `szswap account capture <claude\|codex> <name>` | Save the login that is active right now |
+| `szswap account login <claude\|codex> <name>` | Sign in to another account and save it (`--device-auth` for Codex) |
 | `szswap account use <claude\|codex> <name>` | Switch to a saved login |
 | `szswap account remove <claude\|codex> <name>` | Delete a saved login |
 | `szswap providers` | List configured providers and model overrides |
@@ -186,8 +187,30 @@ szswap account use codex work    # plain `codex` now uses it
 ```
 
 In the TUI, choose **Accounts** on the start menu (or press **`s`** on the
-provider dashboard), pick the target, then **Capture Current / Use / Delete**
-(`c` / `u` / `d`).
+provider dashboard), pick the target, then:
+
+- **Add Current Login** (`c`) — save the login that is active now;
+- **Add via Login…** (`n`) — sign in to another account and save it;
+- **Use** (`u`) / **Delete** (`d`).
+
+### Adding another account
+
+**Codex** runs `codex login` in a throwaway `CODEX_HOME` with the file credential
+store, so your current login is never signed out. The new login is captured and
+the temporary home is deleted:
+
+```bash
+szswap account login codex work
+szswap account login codex work --device-auth   # no browser
+```
+
+**Claude Code** cannot be automated without reimplementing its OAuth flow, so
+szswap suspends the TUI and opens `claude`: type `/login`, sign in with the other
+account, then exit. The new login is captured automatically.
+
+```bash
+szswap account login claude work
+```
 
 ### What is captured and where
 

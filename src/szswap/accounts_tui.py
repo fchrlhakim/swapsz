@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from textual import events, on
-from textual.app import ComposeResult
+from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen, Screen
@@ -20,6 +20,7 @@ from szswap.accounts import (
     activation_warnings,
     capture_account,
     list_accounts,
+    login_capture,
     remove_account,
 )
 
@@ -168,7 +169,8 @@ class AccountsScreen(Screen[None]):
     BINDINGS = [
         Binding("escape", "back", "Back"),
         Binding("q", "back", "Back"),
-        Binding("c", "capture", "Capture"),
+        Binding("c", "capture", "Add current"),
+        Binding("n", "login", "Add via login"),
         Binding("u", "activate", "Use"),
         Binding("d", "remove", "Delete"),
         Binding("r", "refresh", "Refresh"),
@@ -204,7 +206,8 @@ class AccountsScreen(Screen[None]):
                 yield DataTable(id="acc-table", zebra_stripes=True)
         yield Static("", id="acc-error", markup=False)
         with Horizontal(id="acc-actions"):
-            yield Button("Capture Current", id="btn-account-capture", variant="primary", classes="chip", compact=True)
+            yield Button("Add Current Login", id="btn-account-capture", variant="primary", classes="chip", compact=True)
+            yield Button("Add via Login…", id="btn-account-login", classes="chip", compact=True)
             yield Button("Use", id="btn-account-activate", variant="success", classes="chip", compact=True)
             yield Button("Delete", id="btn-account-remove", variant="error", classes="chip", compact=True)
             yield Button("Back", id="btn-account-back", classes="chip", compact=True)
@@ -294,6 +297,52 @@ class AccountsScreen(Screen[None]):
             self.notify(f"Saved {TARGET_LABELS[target]} account '{record.account_id}'.")
 
         self.app.push_screen(_NameModal(f"Name this {TARGET_LABELS[target]} login"), _captured)
+
+    @on(Button.Pressed, "#btn-account-login")
+    def action_login(self) -> None:
+        target = self._target()
+
+        def _named(name: str | None) -> None:
+            if not name:
+                return
+            self._run_login(target, name)
+
+        self.app.push_screen(
+            _NameModal(f"Save the new {TARGET_LABELS[target]} login as"), _named
+        )
+
+    def _run_login(self, target: str, name: str) -> None:
+        if target == TARGET_CODEX:
+            notice = (
+                "Codex will open its sign-in flow in a separate CODEX_HOME; "
+                "the current login stays untouched."
+            )
+        else:
+            notice = (
+                "Claude Code will open. Type /login, sign in with the other account, "
+                "then exit (Ctrl-C twice or /exit)."
+            )
+
+        try:
+            if getattr(self.app, "is_headless", False):
+                record = login_capture(target, name)
+            else:
+                with self.app.suspend():
+                    print(notice)
+                    print("Return here when the sign-in finishes.\n")
+                    record = login_capture(target, name)
+        except SuspendNotSupported:
+            self._set_error("This terminal cannot suspend the TUI; use `szswap account login`.")
+            self.notify("Suspending the TUI is not supported here.", severity="error")
+            return
+        except (AccountError, OSError) as exc:
+            self._set_error(f"Login failed: {exc}")
+            self.notify(f"Login failed: {exc}", severity="error")
+            return
+
+        self._set_error("")
+        self._refresh()
+        self.notify(f"Saved {TARGET_LABELS[target]} account '{record.account_id}'.")
 
     @on(Button.Pressed, "#btn-account-activate")
     def action_activate(self) -> None:
