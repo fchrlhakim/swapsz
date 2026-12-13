@@ -249,6 +249,17 @@ The `*` in `szswap account list` marks the login that is active right now.
   only the active account's sessions. Sessions from other accounts stay in
   `$CODEX_HOME/sessions` and reappear when you switch back; szswap never deletes
   them.
+- The `/resume` **picker** is what filters by account; opening a thread directly
+  by UUID still works, so you can continue another account's session under the
+  current one:
+
+  ```bash
+  codex resume 01a26f7d-ecc2-79b3-b2b7-cf0a120a3e73
+  ```
+
+  The UUID is the suffix of `rollout-<timestamp>-<uuid>.jsonl` under
+  `$CODEX_HOME/sessions`. `codex resume --all` widens the picker to every
+  working directory, but the account filter still applies there.
 - Avoid `codex login` / `codex logout` for switching: it replaces the live login
   and may invalidate the previous session. Use `szswap account login` instead.
 - Verify inside a session with `/status`; `codex login status` only reports the
@@ -395,7 +406,7 @@ cached_models = []
 | Symptom | Fix |
 | --- | --- |
 | Codex still uses the old account after `use` | `codex app-server daemon stop` (or `codex --no-daemon`), then reopen Codex |
-| `/resume` shows no sessions after switching | Codex lists only the active account's sessions; those files still exist. Switch back (`szswap account use codex <name>`) and reopen Codex |
+| `/resume` shows no sessions after switching | Codex lists only the active account's sessions in the picker. Resume by UUID (`codex resume <uuid>`) to continue one under the current account, or switch back (`szswap account use codex <name>`) |
 | `use` says the current login is not saved | Run **Add Current Login** / `szswap account capture` first |
 | Codex says the credential store is not supported | Set `cli_auth_credentials_store = "file"` in `~/.codex/config.toml` and log in again |
 | Claude Code ignores the switched account | Restart sessions / the IDE tab; macOS Keychain cache expires shortly |
