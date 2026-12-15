@@ -13,7 +13,7 @@ from szswap import accounts, cli, engine
 from szswap.accounts import AccountError, activate_account, capture_account, list_accounts
 from szswap.config import AppConfig, ConfigError, ProviderConfig, load_config, save_config
 from szswap.engine import EngineError, build_antigravity_launch_spec
-from szswap.fetcher import FetchResult, fetch_gemini_models_async
+from szswap.fetcher import FetchError, FetchResult, fetch_gemini_models_async
 
 TOKEN = "gateway-key-secret"
 
@@ -57,7 +57,7 @@ def test_antigravity_is_app_only() -> None:
         _provider(wire_protocol="grpc")
 
 
-def test_config_roundtrip_and_legacy_target(tmp_path: Path) -> None:
+def test_config_roundtrip_and_reject_old_target(tmp_path: Path) -> None:
     cfg_path = tmp_path / "config.toml"
     save_config(
         AppConfig(providers={"agw": _provider(wire_protocol="openai", gateway_headers="X-Team: dev")}),
@@ -81,7 +81,8 @@ def test_config_roundtrip_and_legacy_target(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    assert load_config(path=cfg_path).providers["old"].target == "antigravity"
+    with pytest.raises(ConfigError, match="target"):
+        load_config(path=cfg_path)
 
 
 def test_app_launch_uses_gateway_env(env: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -157,6 +158,7 @@ async def test_fetch_gemini_models_reads_v1beta() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen["path"] = request.url.path
+        assert not request.url.query
         seen["key"] = request.headers.get("x-goog-api-key", "")
         return httpx.Response(
             200,
@@ -171,17 +173,16 @@ async def test_fetch_gemini_models_reads_v1beta() -> None:
 
 
 @pytest.mark.asyncio
-async def test_fetch_gemini_models_falls_back_to_openai_list() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/v1beta/models":
-            return httpx.Response(404, text="no")
-        return httpx.Response(200, json={"data": [{"id": "relay/neon"}]})
+async def test_gemini_never_retries_with_other_protocol() -> None:
+    calls = []
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(404)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        result = await fetch_gemini_models_async("https://gateway.example.com", "key", client=client)
-
-    assert result.endpoint_used.endswith("/v1/models")
-    assert result.models == ["relay/neon"]
+        with pytest.raises(FetchError, match="404"):
+            await fetch_gemini_models_async("https://gateway.example.com", "key", client=client)
+    assert calls == ["/v1beta/models"]
 
 
 def test_account_switch(env: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,11 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-/**
- * npm/bun postinstall hook. Never fails the install: the bin shim retries the
- * setup on first run and surfaces the real error there.
- */
-
+// Explicit setup command for npm and bun.
 const { ensureVenv, venvDir } = require("./lib/bootstrap");
 
 try {
@@ -13,9 +9,6 @@ try {
   ensureVenv();
   process.stderr.write(`szswap: ready (venv: ${venvDir()}).\n`);
 } catch (err) {
-  process.stderr.write(
-    `szswap: automatic setup skipped: ${err.message}\n` +
-      "szswap: run 'szswap --help' once to retry, or install natively with\n" +
-      "        pipx install . | uv tool install . | pip install .\n",
-  );
+  console.error(`szswap: setup failed: ${err.message}`);
+  process.exitCode = 1;
 }

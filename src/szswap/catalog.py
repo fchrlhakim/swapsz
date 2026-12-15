@@ -1,6 +1,6 @@
 """Catalog of Claude model slots for override mapping.
 
-``DEFAULT_CLAUDE_MODELS`` is only a fallback hint list: Claude Code's own model
+``DEFAULT_CLAUDE_MODELS`` provides editable starting slots. Claude Code's own model
 IDs change over time, so rows are always augmented from the active
 ``settings.json`` model and from any existing override keys. Users can add more
 slots via ``claude_model_slots`` in ``config.toml``.

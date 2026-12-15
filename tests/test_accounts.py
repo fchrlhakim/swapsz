@@ -684,3 +684,24 @@ async def test_accounts_screen_embeds_codex_sessions(
         await pilot.pause()
 
     assert resumed == ["01a26f7d-ecc2-79b3-b2b7-cf0a120a3e73"]
+
+
+def test_reselecting_active_account_preserves_refreshed_credentials(env):
+    home = env["codex"]
+    auth = _write_codex_auth(home, "local@example.com", "work", "old")
+    capture_account("codex", "work")
+    _write_codex_auth(home, "local@example.com", "work", "new")
+    activate_account("codex", "work")
+    assert json.loads(auth.read_text())["tokens"]["access_token"] == "new"
+
+
+@pytest.mark.parametrize("config", ["[broken", 'cli_auth_credentials_store="auto"'])
+def test_invalid_store_never_overwrites_live_auth(env, config):
+    home = env["codex"]
+    auth = _write_codex_auth(home, "local@example.com", "work", "old")
+    capture_account("codex", "work")
+    _write_codex_auth(home, "local@example.com", "work", "new")
+    (home / "config.toml").write_text(config)
+    with pytest.raises(AccountError):
+        activate_account("codex", "work")
+    assert json.loads(auth.read_text())["tokens"]["access_token"] == "new"

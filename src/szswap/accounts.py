@@ -214,12 +214,11 @@ def _keychain_account_name() -> str:
     user = os.environ.get("USER", "").strip()
     if user:
         return user
+    import getpass
     try:
-        import getpass
-
         return getpass.getuser()
-    except Exception:  # pragma: no cover - exotic environments
-        return "claude-code-user"
+    except (OSError, KeyError) as exc:
+        raise AccountError("Cannot identify the current Keychain user.") from exc
 
 
 def _keychain_read(
@@ -430,32 +429,25 @@ def _codex_auth_file() -> Path:
     return get_codex_home() / "auth.json"
 
 
-def _codex_store_mode() -> str:
-    """Read ``cli_auth_credentials_store`` from CODEX_HOME/config.toml."""
+def _codex_config() -> dict[str, Any]:
     cfg = get_codex_home() / "config.toml"
-    if not cfg.is_file():
-        return "file"
+    if not cfg.exists():
+        return {}
     try:
         data = tomllib.loads(cfg.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return "file"
-    value = str(data.get("cli_auth_credentials_store") or "file").strip().lower()
-    return value or "file"
+    except (OSError, ValueError) as exc:
+        raise AccountError(f"Cannot read Codex credential settings at {cfg}.") from exc
+    return data
 
 
 def _codex_require_file_store() -> None:
-    mode = _codex_store_mode()
-    if mode in ("keyring", "ephemeral"):
+    mode = _codex_config().get("cli_auth_credentials_store", "file")
+    if mode != "file":
         raise AccountError(
             f"Codex stores credentials with cli_auth_credentials_store = '{mode}'. "
             "Account switching needs the file store: set "
             'cli_auth_credentials_store = "file" in '
             f"{get_codex_home() / 'config.toml'} and run `codex login` again."
-        )
-    if mode == "auto" and not _codex_auth_file().is_file():
-        raise AccountError(
-            "Codex uses cli_auth_credentials_store = 'auto' and has no auth.json to "
-            'switch. Set cli_auth_credentials_store = "file" and log in again.'
         )
 
 
@@ -493,12 +485,11 @@ def _jwt_claims(token: str) -> dict[str, Any]:
 def _codex_metadata(raw: str) -> dict[str, Any]:
     try:
         data = json.loads(raw)
-    except json.JSONDecodeError:
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    tokens = data.get("tokens")
-    tokens = tokens if isinstance(tokens, dict) else {}
+    except json.JSONDecodeError as exc:
+        raise AccountError("Invalid Codex credential JSON.") from exc
+    tokens = data.get("tokens") if isinstance(data, dict) else None
+    if not isinstance(tokens, dict) or not tokens.get("access_token"):
+        raise AccountError("Account switching requires a Codex subscription login.")
     claims = _jwt_claims(str(tokens.get("id_token") or ""))
     auth = claims.get("https://api.openai.com/auth")
     auth = auth if isinstance(auth, dict) else {}
@@ -516,9 +507,7 @@ def _codex_identity(raw: str) -> str:
     meta = _codex_metadata(raw)
     if meta.get("account_id"):
         return f"account:{meta['account_id']}"
-    if meta.get("email"):
-        return f"email:{meta['email']}"
-    return f"sha256:{_sha256(raw)}"
+    raise AccountError("Missing account ID in Codex login. Sign in again.")
 
 
 # ---------------------------------------------------------------------------
@@ -863,28 +852,16 @@ def _store_payload(
 
 def _codex_temp_config() -> str:
     """Copy the main Codex config but force the file credential store."""
-    main = get_codex_home() / "config.toml"
-    data: dict[str, Any] = {}
-    if main.is_file():
-        try:
-            loaded = tomllib.loads(main.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                data = loaded
-        except (OSError, tomllib.TOMLDecodeError):
-            data = {}
+    data = _codex_config()
     data["cli_auth_credentials_store"] = "file"
-    try:
-        return tomli_w.dumps(data)
-    except (TypeError, ValueError):  # pragma: no cover - exotic config values
-        return 'cli_auth_credentials_store = "file"\n'
+    return tomli_w.dumps(data)
 
 
-def _resolve_binary(*names: str) -> str:
-    for name in names:
-        found = shutil.which(name)
-        if found:
-            return found
-    raise AccountError(f"'{names[0]}' was not found on PATH.")
+def _resolve_binary(name: str) -> str:
+    binary = shutil.which(name)
+    if not binary:
+        raise AccountError(f"'{name}' was not found on PATH.")
+    return binary
 
 
 def codex_clean_env() -> dict[str, str]:
@@ -913,7 +890,7 @@ def _cleanup_stale_login_dirs(max_age_seconds: float = 6 * 3600) -> None:
 
 
 def _codex_login_payload(*, device_auth: bool = False) -> _Payload:
-    binary = _resolve_binary("codex", "codex.cmd", "codex.exe")
+    binary = _resolve_binary("codex")
     _cleanup_stale_login_dirs()
     root = accounts_root() / TARGET_CODEX
     root.mkdir(parents=True, exist_ok=True)
@@ -967,7 +944,7 @@ def _login_error_line(output: str) -> str:
 
 
 def _antigravity_login_payload() -> _Payload:
-    binary = _resolve_binary("agy", "agy.exe")
+    binary = _resolve_binary("agy")
     env = dict(os.environ)
     for name in _ANTIGRAVITY_OVERRIDE_ENV:
         env.pop(name, None)
@@ -1010,7 +987,7 @@ def _antigravity_login_payload() -> _Payload:
 
 
 def _claude_login_payload() -> _Payload:
-    binary = _resolve_binary("claude", "claude.cmd", "claude.exe")
+    binary = _resolve_binary("claude")
     env = dict(os.environ)
     for name in _CLAUDE_OVERRIDE_ENV:
         env.pop(name, None)
@@ -1089,7 +1066,13 @@ def activate_account(
         )
 
     # Keep the outgoing login fresh before replacing it.
-    current = _current_identity(target)
+    if target == TARGET_CODEX:
+        _codex_require_file_store()
+        if _codex_identity(credentials) != record.identity:
+            raise AccountError("Saved credentials do not match this Codex account.")
+        current = _codex_identity(_codex_read()) if _codex_auth_file().exists() else None
+    else:
+        current = _current_identity(target)
     synced = sync_current(target) if current else None
     if current and synced is None and not allow_unsaved_current:
         raise AccountError(
@@ -1097,6 +1080,8 @@ def activate_account(
             f"(`szswap account capture {target} <name>`) so switching back is possible."
         )
 
+    if synced and synced.account_id == record.account_id:
+        return synced
     _apply_payload(target, credentials, record.meta)
     return record
 

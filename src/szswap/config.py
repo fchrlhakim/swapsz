@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import sys
 import tempfile
 import tomllib
 from dataclasses import dataclass, field
@@ -26,21 +25,6 @@ PROVIDER_TARGETS: tuple[str, ...] = ("claude", "codex", "antigravity")
 PERMISSION_MODES: tuple[str, ...] = ("default", "acceptEdits", "plan", "bypassPermissions")
 WIRE_PROTOCOLS: tuple[str, ...] = ("genai", "openai")
 CODEX_PERMISSION_MODES: tuple[str, ...] = ("read-only", "workspace-write", "danger-full-access", "ask-on-request", "ask-never", "bypass")
-_PERMISSION_MODE_ALIASES: dict[str, str] = {
-    "": "",
-    "inherit": "",
-    "none": "",
-    "off": "",
-    "default": "default",
-    "acceptedits": "acceptEdits",
-    "accept-edits": "acceptEdits",
-    "accept_edits": "acceptEdits",
-    "plan": "plan",
-    "bypasspermissions": "bypassPermissions",
-    "bypass-permissions": "bypassPermissions",
-    "bypass_permissions": "bypassPermissions",
-    "bypass": "bypassPermissions",
-}
 
 _PROVIDER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 _ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -105,10 +89,26 @@ def validate_base_url(url: str) -> str:
     cleaned = url.strip()
     if not cleaned or any(ch.isspace() for ch in cleaned):
         raise ConfigError("Base URL must be a non-empty URL without whitespace.")
-    parsed = urlsplit(cleaned)
+    try:
+        parsed = urlsplit(cleaned)
+        _ = parsed.port
+    except ValueError as exc:
+        raise ConfigError("Invalid provider host or port.") from exc
+    if not parsed.hostname or parsed.username is not None or any(c in cleaned for c in ("?", "#", chr(92))):
+        raise ConfigError("Base URL must contain a host and no credentials, query or fragment.")
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ConfigError("Base URL must use http:// or https:// with a valid host.")
     return cleaned.rstrip("/")
+
+
+def validate_models_endpoint(endpoint: str) -> str:
+    """Only send credentials to the provider host."""
+    path = endpoint.strip()
+    if not path or "://" in path or path.startswith("//") or any(
+        c.isspace() or c in ("?", "#", chr(92)) for c in path
+    ) or ".." in path.split("/"):
+        raise ConfigError("Models endpoint must be a path on the provider host.")
+    return "/" + path.lstrip("/")
 
 
 def _validate_auth_mode(mode: str) -> str:
@@ -119,54 +119,24 @@ def _validate_auth_mode(mode: str) -> str:
 
 def validate_provider_target(target: str) -> str:
     """Which CLI a provider is for: ``claude`` or ``codex``."""
-    cleaned = (target or "claude").strip().lower()
+    cleaned = target.strip().lower()
     if cleaned not in PROVIDER_TARGETS:
         raise ConfigError(f"Provider target must be one of {PROVIDER_TARGETS}.")
     return cleaned
 
 
-_CODEX_PERMISSION_ALIASES: dict[str, str] = {
-    "": "",
-    "inherit": "",
-    "none": "",
-    "default": "",
-    "read-only": "read-only",
-    "readonly": "read-only",
-    "workspace-write": "workspace-write",
-    "workspace": "workspace-write",
-    "danger-full-access": "danger-full-access",
-    "full-access": "danger-full-access",
-    "ask-on-request": "ask-on-request",
-    "on-request": "ask-on-request",
-    "ask-never": "ask-never",
-    "never": "ask-never",
-    "bypass": "bypass",
-    "yolo": "bypass",
-}
-
-
 def validate_permission_mode(mode: str, target: str = "claude") -> str:
-    """Normalize a permission mode for the provider's target; '' means inherit."""
-    key = (mode or "").strip().lower()
-    if target == "antigravity":
-        if key not in ("", "inherit", "none", "default"):
-            raise ConfigError(
-                "The Antigravity desktop app has no launch permission mode; use inherit."
-            )
+    """Require the documented spelling for each target."""
+    key = mode.strip()
+    if key in ("", "inherit"):
         return ""
-    if target == "codex":
-        if key not in _CODEX_PERMISSION_ALIASES:
-            raise ConfigError(
-                "Codex permission mode must be one of: inherit, read-only, "
-                "workspace-write, danger-full-access, ask-on-request, ask-never, bypass."
-            )
-        return _CODEX_PERMISSION_ALIASES[key]
-    if key not in _PERMISSION_MODE_ALIASES:
-        raise ConfigError(
-            "Permission mode must be one of: inherit, default, acceptEdits, plan, "
-            "bypassPermissions."
-        )
-    return _PERMISSION_MODE_ALIASES[key]
+    if target == "antigravity":
+        raise ConfigError("The Antigravity desktop app has no launch permission mode.")
+    choices = CODEX_PERMISSION_MODES if target == "codex" else PERMISSION_MODES
+    if key not in choices:
+        label = "Codex permission mode" if target == "codex" else "Permission mode"
+        raise ConfigError(f"{label} must be one of: inherit, {', '.join(choices)}.")
+    return key
 
 
 @dataclass
@@ -194,10 +164,10 @@ class ProviderConfig:
         self.auth_mode = _validate_auth_mode(self.auth_mode)
         if self.auth_env:
             self.auth_env = validate_env_var_name(self.auth_env)
-        self.models_endpoint = (self.models_endpoint or "").strip() or "/v1/models"
+        self.models_endpoint = validate_models_endpoint(self.models_endpoint)
         self.default_model = (self.default_model or "").strip()
         self.target = validate_provider_target(self.target)
-        self.wire_protocol = (self.wire_protocol or "genai").strip().lower()
+        self.wire_protocol = self.wire_protocol.strip().lower()
         if self.wire_protocol not in WIRE_PROTOCOLS:
             raise ConfigError(f"Wire protocol must be one of {WIRE_PROTOCOLS}.")
         self.gateway_headers = (self.gateway_headers or "").strip()
@@ -235,7 +205,7 @@ class AppConfig:
     share_projects_history: bool = True
     providers: dict[str, ProviderConfig] = field(default_factory=dict)
     # Extra Claude model IDs always offered in the override matrix, on top of
-    # the built-in fallback catalog (see szswap.catalog).
+    # the built-in catalog (see szswap.catalog).
     claude_model_slots: list[str] = field(default_factory=list)
 
 
@@ -297,20 +267,21 @@ def _write_private_json(path: Path, payload: dict[str, Any]) -> Path:
 
 
 def load_secrets(path: Path | None = None) -> dict[str, str]:
-    """Read stored API keys from the 0600 secrets file, tolerating damage."""
+    """Read stored API keys from the 0600 secrets file without discarding unreadable entries."""
     secrets_path = path if path is not None else get_secrets_path()
     if not secrets_path.exists():
         return {}
     try:
         raw = json.loads(secrets_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"Cannot read secrets file {secrets_path}.") from exc
     if not isinstance(raw, dict):
-        return {}
+        raise ConfigError("Secrets must be a JSON object.")
     cleaned: dict[str, str] = {}
     for key, value in raw.items():
-        if isinstance(key, str) and isinstance(value, str) and value.strip():
-            cleaned[key] = value.strip()
+        if not isinstance(value, str) or not value.strip() or "\n" in value or "\r" in value:
+            raise ConfigError("Invalid stored API key.")
+        cleaned[validate_env_var_name(key)] = value.strip()
     return cleaned
 
 
@@ -338,10 +309,7 @@ def delete_secret(env_name: str, path: Path | None = None) -> bool:
     if secrets:
         _write_private_json(secrets_path, secrets)
     else:
-        try:
-            secrets_path.unlink()
-        except OSError:
-            pass
+        secrets_path.unlink(missing_ok=True)
     return True
 
 
@@ -353,62 +321,22 @@ def get_claude_dir() -> Path:
     return Path.home() / ".claude"
 
 
-def _resolve_windows_registry_env(var_name: str) -> str | None:
-    """Fallback lookup in Windows HKCU and HKLM Environment registry keys."""
-    import winreg
-
-    hives = (
-        (winreg.HKEY_CURRENT_USER, r"Environment"),
-        (
-            winreg.HKEY_LOCAL_MACHINE,
-            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
-        ),
-    )
-    for hive, subkey in hives:
-        try:
-            with winreg.OpenKey(hive, subkey) as key:
-                value, reg_type = winreg.QueryValueEx(key, var_name)
-        except OSError:
-            continue
-        if not isinstance(value, str) or not value:
-            continue
-        if reg_type == winreg.REG_EXPAND_SZ:
-            expand = getattr(winreg, "ExpandEnvironmentStrings", None)
-            if callable(expand):
-                value = expand(value)
-            else:
-                value = os.path.expandvars(value)
-        if value:
-            return value
-    return None
+def _secret(var_name: str) -> tuple[str | None, str | None]:
+    if not isinstance(var_name, str) or not _ENV_VAR_RE.fullmatch(var_name):
+        return None, None
+    if var_name in os.environ:
+        value = os.environ[var_name].strip()
+        return ("env", value) if value else (None, None)
+    value = load_secrets().get(var_name)
+    return ("store", value) if value else (None, None)
 
 
 def env_value_source(var_name: str) -> str | None:
-    """Report where a value would come from: 'env', 'store', 'registry', or None."""
-    if not isinstance(var_name, str) or not _ENV_VAR_RE.fullmatch(var_name):
-        return None
-    if os.environ.get(var_name):
-        return "env"
-    if load_secrets().get(var_name):
-        return "store"
-    if sys.platform == "win32" and _resolve_windows_registry_env(var_name):
-        return "registry"
-    return None
+    return _secret(var_name)[0]
 
 
 def resolve_env_var(var_name: str) -> str | None:
-    """Resolve a secret from process env, then the 0600 secrets file, then Windows registry."""
-    if not isinstance(var_name, str) or not _ENV_VAR_RE.fullmatch(var_name):
-        return None
-    val = os.environ.get(var_name)
-    if val:
-        return val
-    val = load_secrets().get(var_name)
-    if val:
-        return val
-    if sys.platform == "win32":
-        return _resolve_windows_registry_env(var_name)
-    return None
+    return _secret(var_name)[1]
 
 
 def check_env_status(var_name: str) -> tuple[bool, int]:
@@ -422,25 +350,24 @@ def check_env_status(var_name: str) -> tuple[bool, int]:
 def _provider_from_dict(pid: str, raw: dict[str, Any]) -> ProviderConfig:
     if not isinstance(raw, dict):
         raise ConfigError(f"Provider '{pid}' entry must be a table.")
-    return ProviderConfig(
-        id=str(raw.get("id") or pid),
-        display_name=str(raw.get("display_name") or pid),
-        base_url=str(raw.get("base_url") or ""),
-        auth_mode=str(raw.get("auth_mode") or "bearer"),
-        auth_env=str(raw.get("auth_env") or ""),
-        models_endpoint=str(raw.get("models_endpoint") or "/v1/models"),
-        default_model=str(raw.get("default_model") or ""),
-        target=(
-            "antigravity"
-            if str(raw.get("target") or "") == "antigravity-app"
-            else str(raw.get("target") or "claude")
-        ),
-        wire_protocol=str(raw.get("wire_protocol") or "genai"),
-        gateway_headers=str(raw.get("gateway_headers") or ""),
-        permission_mode=str(raw.get("permission_mode") or ""),
-        model_overrides=dict(raw.get("model_overrides") or {}),
-        cached_models=list(raw.get("cached_models") or []),
-    )
+    if "target" not in raw:
+        raise ConfigError("Set target explicitly to claude, codex or antigravity.")
+    if raw.get("id", pid) != pid:
+        raise ConfigError("Provider ID must match its table key.")
+    fields = set(ProviderConfig.__dataclass_fields__)
+    unknown = raw.keys() - fields
+    if unknown:
+        raise ConfigError(f"Unknown provider fields: {sorted(unknown)}")
+    for key, value in raw.items():
+        if key == "model_overrides":
+            if not isinstance(value, dict) or not all(isinstance(v, str) for v in value.values()):
+                raise ConfigError("model_overrides must map names to strings.")
+        elif key == "cached_models":
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise ConfigError("cached_models must be a list of strings.")
+        elif not isinstance(value, str):
+            raise ConfigError(f"{key} must be a string.")
+    return ProviderConfig(**{"id": pid, "display_name": pid, "base_url": "", **raw})
 
 
 def _provider_to_dict(provider: ProviderConfig) -> dict[str, Any]:
@@ -480,8 +407,7 @@ def _clean_str_list(values: Any) -> list[str]:
 def load_config(path: Path | None = None) -> AppConfig:
     """Load AppConfig from TOML, returning an empty config if the file does not exist.
 
-    Invalid provider entries are skipped with a warning instead of making the whole
-    configuration unreadable for both the CLI and the TUI.
+    Reject invalid files before any editor can overwrite a partial configuration.
     """
     cfg_path = path if path is not None else get_config_path()
     if not cfg_path.exists():
@@ -493,32 +419,29 @@ def load_config(path: Path | None = None) -> AppConfig:
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"Failed to read config '{cfg_path}': {exc}") from exc
 
+    if type(data.get("schema_version", 1)) is not int or data.get("schema_version", 1) != 1:
+        raise ConfigError("Unsupported configuration schema. Expected version 1.")
+    unknown = data.keys() - AppConfig.__dataclass_fields__.keys()
+    if unknown:
+        raise ConfigError(f"Unknown configuration fields: {sorted(unknown)}")
+    if not isinstance(data.get("share_projects_history", True), bool):
+        raise ConfigError("share_projects_history must be a boolean.")
+    slots = data.get("claude_model_slots", [])
+    if not isinstance(slots, list) or not all(isinstance(v, str) for v in slots):
+        raise ConfigError("claude_model_slots must be a list of strings.")
     providers: dict[str, ProviderConfig] = {}
-    raw_providers = data.get("providers") or {}
+    raw_providers = data.get("providers", {})
     if not isinstance(raw_providers, dict):
         raise ConfigError("'providers' section in config must be a table.")
     for pid, pdata in raw_providers.items():
-        table_key = str(pid)
         try:
-            provider = _provider_from_dict(table_key, pdata)
+            providers[pid] = _provider_from_dict(pid, pdata)
         except ConfigError as exc:
-            print(
-                f"warning: skipping invalid provider '{table_key}' in '{cfg_path}': {exc}",
-                file=sys.stderr,
-            )
-            continue
-        if provider.id != table_key:
-            print(
-                f"warning: skipping provider '{table_key}' in '{cfg_path}': "
-                f"its id '{provider.id}' does not match the table key.",
-                file=sys.stderr,
-            )
-            continue
-        providers[provider.id] = provider
+            raise ConfigError(f"Invalid provider '{pid}' in {cfg_path}: {exc}") from exc
 
-    default_provider = str(data.get("default_provider") or "").strip()
-    if default_provider and default_provider not in providers:
-        default_provider = ""
+    default_provider = data.get("default_provider", "")
+    if not isinstance(default_provider, str) or (default_provider and default_provider not in providers):
+        raise ConfigError("default_provider must name an existing provider.")
 
     return AppConfig(
         schema_version=int(data.get("schema_version", 1)),
@@ -534,18 +457,14 @@ def save_config(cfg: AppConfig, path: Path | None = None) -> Path:
     cfg_path = path if path is not None else get_config_path()
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
 
+    if cfg.schema_version != 1:
+        raise ConfigError("Unsupported configuration schema.")
+    if cfg.default_provider and cfg.default_provider not in cfg.providers:
+        raise ConfigError("default_provider must name an existing provider.")
     serialized_providers: dict[str, dict[str, Any]] = {}
     for pid, provider in cfg.providers.items():
-        # Re-validate critical fields before writing to disk.
-        validated_id = validate_provider_id(provider.id)
-        if pid != validated_id:
-            raise ConfigError(f"Provider key '{pid}' does not match provider.id '{validated_id}'.")
-        validate_base_url(provider.base_url)
-        _validate_auth_mode(provider.auth_mode)
-        validate_provider_target(provider.target)
-        if provider.auth_env:
-            validate_env_var_name(provider.auth_env)
-        serialized_providers[validated_id] = _provider_to_dict(provider)
+        validated = _provider_from_dict(pid, _provider_to_dict(provider))
+        serialized_providers[pid] = _provider_to_dict(validated)
 
     payload: dict[str, Any] = {
         "schema_version": int(cfg.schema_version),

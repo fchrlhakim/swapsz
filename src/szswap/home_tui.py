@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from rich.markup import escape
 from textual import events, on
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -30,7 +31,7 @@ class _ModeItem(ListItem):
     DEFAULT_CSS = """
     _ModeItem {
         height: auto;
-        padding: 1 2;
+        padding: 0 2;
         margin: 0 0 1 0;
         background: $surface;
         border: round #2A3245;
@@ -46,7 +47,7 @@ class _ModeItem(ListItem):
         self.mode = mode
         super().__init__(
             Static(
-                f"[bold #F8FAFC]{title}[/]\n[#94A3B8]{detail}[/]",
+                f"[bold #F8FAFC]{title}[/]\n[#94A3B8]{escape(detail)}[/]",
                 markup=True,
             )
         )
@@ -58,6 +59,7 @@ class HomeScreen(Screen[None]):
     BINDINGS = [
         Binding("p", "providers", "Providers"),
         Binding("a", "accounts", "Accounts"),
+        Binding("s", "sessions", "Codex sessions"),
         Binding("escape", "back", "Back"),
     ]
 
@@ -77,9 +79,9 @@ class HomeScreen(Screen[None]):
     #home-sub { width: 1fr; color: #64748B; }
     #home-body {
         height: 1fr;
-        padding: 2 4;
+        padding: 1 3;
     }
-    #home-list { height: auto; background: transparent; border: none; padding: 0; }
+    #home-list { height: 1fr; background: transparent; border: none; padding: 0; }
     #home-list:focus { background-tint: transparent; }
     #home-hint {
         margin-top: 1;
@@ -142,13 +144,12 @@ class HomeScreen(Screen[None]):
         list_view.append(
             _ModeItem("accounts", "Accounts", summary.accounts)
         )
+        list_view.append(_ModeItem("sessions", "Codex Sessions", "Search projects and resume with your current login"))
         list_view.index = highlighted if highlighted is not None else 0
 
     # -- lifecycle -------------------------------------------------------
 
     def compose(self) -> ComposeResult:
-        summary = self._compute_summary()
-        self._apply_summary(summary)
         with Horizontal(id="home-header"):
             yield Static("[bold #60A5FA]szSwap[/]", id="home-brand", markup=True)
             yield Static(
@@ -159,7 +160,7 @@ class HomeScreen(Screen[None]):
         with Vertical(id="home-body"):
             yield ListView(id="home-list")
             yield Static(
-                "↑/↓ choose · Enter open · p providers · a accounts · q quit",
+                "↑/↓ choose · Enter open · p providers · a accounts · s sessions · q quit",
                 id="home-hint",
                 markup=False,
             )
@@ -188,6 +189,8 @@ class HomeScreen(Screen[None]):
     def _choose(self, mode: str | None) -> None:
         if mode == "accounts":
             self._open_accounts()
+        elif mode == "sessions":
+            self.action_sessions()
         elif mode == "providers":
             self.dismiss(None)
 
@@ -199,6 +202,9 @@ class HomeScreen(Screen[None]):
 
     def action_providers(self) -> None:
         self.dismiss(None)
+
+    def action_sessions(self) -> None:
+        self.app.push_screen(AccountsScreen(initial_target=TARGET_CODEX), self._after_accounts)
 
     def action_accounts(self) -> None:
         self._open_accounts()

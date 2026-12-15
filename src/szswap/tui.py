@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from rich.markup import escape
@@ -941,7 +941,13 @@ class ModelPickerModal(ModalScreen[str | None]):
         self.dismiss(None)
 
 
-class ProviderEditorScreen(Screen[ProviderConfig | None]):
+@dataclass(frozen=True)
+class ProviderDraft:
+    provider: ProviderConfig
+    key: str = field(repr=False)
+
+
+class ProviderEditorScreen(Screen[ProviderDraft | None]):
     """Full-screen form for adding or editing a provider and its model mappings."""
 
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
@@ -1437,13 +1443,13 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
 
         if is_codex:
             label_text, placeholder, auth_placeholder = (
-                "Default Codex Model (optional)",
+                "Default Codex Model",
                 "gpt-6.3-astra",
                 "SZ_CODEX_API_KEY",
             )
         elif is_antigravity:
             label_text, placeholder, auth_placeholder = (
-                "Default App Model (optional)",
+                "Default App Model",
                 "gemini-4-hydrogen-high",
                 "GATEWAY_API_KEY",
             )
@@ -1475,41 +1481,29 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
         self.query_one("#btn-add-claude-model", Button).label = add_label
         self._rebuild_mappings_table()
 
-    def _reload_antigravity_slots(self, api_key: str | None) -> None:
-        self._antigravity_slots = list_antigravity_models(api_key=api_key)
-
     def _get_antigravity_rows(self) -> list[tuple[str, str]]:
         if self._antigravity_slots is None:
-            self._antigravity_slots = list_antigravity_models()
-        rows: list[tuple[str, str]] = []
-        seen: set[str] = set()
-        for model_id, label in self._antigravity_slots or []:
-            if model_id not in seen:
-                rows.append((model_id, label))
-                seen.add(model_id)
-        for model_id in list(self._overrides) + self._custom_antigravity_models:
-            if model_id not in seen:
-                rows.append((model_id, f"{model_id} (custom)"))
-                seen.add(model_id)
-        return rows
+            try:
+                self._antigravity_slots = list_antigravity_models()
+            except EngineError as exc:
+                self.notify(str(exc), severity="warning")
+                self._antigravity_slots = []
+        return self._model_rows(self._antigravity_slots, self._custom_antigravity_models)
 
     def _get_codex_rows(self) -> list[tuple[str, str]]:
         if self._codex_slots is None:
             try:
                 self._codex_slots = list_codex_models()
-            except Exception:  # pragma: no cover - defensive
+            except EngineError as exc:
+                self.notify(str(exc), severity="warning")
                 self._codex_slots = []
-        rows: list[tuple[str, str]] = []
-        seen: set[str] = set()
-        for slug, name in self._codex_slots or []:
-            if slug not in seen:
-                rows.append((slug, name))
-                seen.add(slug)
-        for slug in list(self._overrides) + self._custom_codex_models:
-            if slug not in seen:
-                rows.append((slug, f"{slug} (custom)"))
-                seen.add(slug)
-        return rows
+        return self._model_rows(self._codex_slots, self._custom_codex_models)
+
+    def _model_rows(self, slots: list[tuple[str, str]], custom: list[str]) -> list[tuple[str, str]]:
+        rows = dict(slots)
+        for model_id in [*self._overrides, *custom]:
+            rows.setdefault(model_id, f"{model_id} (custom)")
+        return list(rows.items())
 
     def _get_mapping_slots(self) -> list[ClaudeModelSlot]:
         slots = get_claude_model_rows(
@@ -1710,7 +1704,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
 
         status_lbl.update("Fetching models...")
         try:
-            if str(self.query_one("#sel-target", Select).value) == "antigravity":
+            if self._is_antigravity_target() and self.query_one("#sel-wire-protocol", Select).value == "genai":
                 token = typed_key or resolve_env_var(auth_env) or ""
                 result = await fetch_gemini_models_async(base_url, token)
             else:
@@ -1731,10 +1725,7 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
 
         self._cached_models = list(result.models)
         status_lbl.update(f"Fetched {len(result.models)} models from {result.endpoint_used}")
-        if self._is_antigravity_target():
-            token = typed_key or resolve_env_var(auth_env)
-            self._reload_antigravity_slots(token)
-            self._rebuild_mappings_table()
+
 
     @on(Button.Pressed, "#btn-save")
     def _on_save_clicked(self) -> None:
@@ -1768,56 +1759,32 @@ class ProviderEditorScreen(Screen[ProviderConfig | None]):
                 raise ConfigError(
                     f"{target.title()} providers need a default model (the provider model id)."
                 )
+            clean_overrides = {
+                k.strip(): v.strip()
+                for k, v in self._overrides.items()
+                if k.strip() and v.strip()
+            }
+            provider = ProviderConfig(
+                id=pid,
+                display_name=display_name,
+                base_url=base_url,
+                auth_mode=auth_mode,
+                auth_env=auth_env,
+                models_endpoint=models_ep,
+                default_model=default_model,
+                target=target,
+                wire_protocol=wire_protocol,
+                gateway_headers=gateway_headers,
+                permission_mode=permission_mode,
+                model_overrides=clean_overrides,
+                cached_models=list(self._cached_models),
+            )
         except ConfigError as exc:
             err_lbl.update(str(exc))
             self.notify(str(exc), severity="error")
             return
 
-        if api_key:
-            try:
-                save_secret(auth_env, api_key)
-            except (ConfigError, OSError) as exc:
-                message = f"Could not store API key: {exc}"
-                err_lbl.update(message)
-                self.notify(message, severity="error")
-                return
-        elif (
-            self._existing is not None
-            and self._existing.auth_env
-            and self._existing.auth_env != auth_env
-        ):
-            # Renaming the env var should carry the stored key over, not drop it.
-            stored = load_secrets().get(self._existing.auth_env)
-            if stored:
-                try:
-                    save_secret(auth_env, stored)
-                except (ConfigError, OSError) as exc:
-                    message = f"Could not migrate stored API key: {exc}"
-                    err_lbl.update(message)
-                    self.notify(message, severity="error")
-                    return
-
-        clean_overrides = {
-            k.strip(): v.strip()
-            for k, v in self._overrides.items()
-            if k.strip() and v.strip()
-        }
-        provider = ProviderConfig(
-            id=pid,
-            display_name=display_name,
-            base_url=base_url,
-            auth_mode=auth_mode,
-            auth_env=auth_env,
-            models_endpoint=models_ep,
-            default_model=default_model,
-            target=target,
-            wire_protocol=wire_protocol,
-            gateway_headers=gateway_headers,
-            permission_mode=permission_mode,
-            model_overrides=clean_overrides,
-            cached_models=list(self._cached_models),
-        )
-        self.dismiss(provider)
+        self.dismiss(ProviderDraft(provider, api_key))
 
     @on(Button.Pressed, "#btn-cancel")
     def action_cancel(self) -> None:
@@ -2368,12 +2335,32 @@ class SzSwapApp(App[LaunchRequest | None]):
             self.cfg = load_config(path=self._config_path)
             return False
 
-    def _persist_provider(self, provider: ProviderConfig) -> None:
+    def _persist_provider(self, draft: ProviderDraft) -> None:
+        provider = draft.provider
         previous = self.cfg.providers.get(provider.id)
+        try:
+            secrets = load_secrets()
+            old_key = secrets.get(provider.auth_env)
+            key = draft.key
+            if not key and previous and previous.auth_env != provider.auth_env and not old_key:
+                key = secrets.get(previous.auth_env, "")
+            if key and key != old_key:
+                save_secret(provider.auth_env, key)
+        except (ConfigError, OSError) as exc:
+            self.notify(f"Could not save API key: {exc}", severity="error")
+            return
         self.cfg.providers[provider.id] = provider
         if not self.cfg.default_provider:
             self.cfg.default_provider = provider.id
         if not self._safe_save_config():
+            if key and key != old_key:
+                try:
+                    if old_key is None:
+                        delete_secret(provider.auth_env)
+                    else:
+                        save_secret(provider.auth_env, old_key)
+                except (ConfigError, OSError) as exc:
+                    self.notify(f"Could not restore previous key: {exc}", severity="error")
             self._refresh_all()
             return
         if (
@@ -2389,23 +2376,22 @@ class SzSwapApp(App[LaunchRequest | None]):
         self._refresh_all()
         self.notify(f"Saved provider '{provider.id}'.")
 
-    def _on_provider_saved(self, provider: ProviderConfig | None) -> None:
-        if provider is None:
-            return
-        self._persist_provider(provider)
+    def _on_provider_saved(self, draft: ProviderDraft | None) -> None:
+        if draft is not None:
+            self._persist_provider(draft)
 
-    def _on_provider_added(self, provider: ProviderConfig | None) -> None:
-        if provider is None:
+    def _on_provider_added(self, draft: ProviderDraft | None) -> None:
+        if draft is None:
             return
-        if provider.id not in self.cfg.providers:
-            self._persist_provider(provider)
+        if draft.provider.id not in self.cfg.providers:
+            self._persist_provider(draft)
             return
 
         def _on_replace_confirmed(confirmed: bool) -> None:
             if confirmed:
-                self._persist_provider(provider)
+                self._persist_provider(draft)
 
-        self.push_screen(ConfirmReplaceProviderModal(provider), _on_replace_confirmed)
+        self.push_screen(ConfirmReplaceProviderModal(draft.provider), _on_replace_confirmed)
 
     @on(Button.Pressed, "#btn-add")
     def action_add_provider(self) -> None:
@@ -2448,7 +2434,7 @@ class SzSwapApp(App[LaunchRequest | None]):
     @work(exclusive=True)
     async def _fetch_selected_provider(self, provider: ProviderConfig) -> None:
         try:
-            if provider.target == "antigravity":
+            if provider.target == "antigravity" and provider.wire_protocol == "genai":
                 token = resolve_env_var(provider.auth_env) or ""
                 result = await fetch_gemini_models_async(provider.base_url, token)
             else:

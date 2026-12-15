@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -42,7 +43,7 @@ from szswap.engine import (
     run_isolated,
 )
 from szswap.fetcher import FetchError, fetch_gemini_models, fetch_models
-from szswap.sessions import SessionError, list_codex_sessions
+from szswap.sessions import SessionError, list_codex_sessions, project_sessions, resume_codex_session
 from szswap.tui import LaunchRequest, SzSwapApp
 
 
@@ -59,28 +60,13 @@ def _format_env_badge(var_name: str) -> str:
     if not is_set:
         return "NOT SET"
     source = env_value_source(var_name)
-    label = {"env": "ENV", "store": "STORED", "registry": "REGISTRY"}.get(source or "", "SET")
+    label = {"env": "ENV", "store": "STORED"}.get(source or "", "SET")
     return f"{label} (len={length})"
 
 
-def _cmd_ui(mode: str = "home") -> int:
-    result = SzSwapApp(initial_mode=mode).run()
-    if isinstance(result, LaunchRequest):
-        cfg = load_config()
-        provider = _require_provider(cfg, result.provider_id)
-        if provider.target == "codex":
-            return run_codex_isolated(provider, cwd=result.cwd)
-        if provider.target == "antigravity":
-            return run_antigravity_isolated(provider, cwd=result.cwd)
-        return run_isolated(provider, cfg, cwd=result.cwd)
-    return 0
-
-
-def _cmd_run(args: argparse.Namespace) -> int:
+def _launch(provider_id: str, cwd: Path | None, forwarded: list[str]) -> int:
     cfg = load_config()
-    provider = _require_provider(cfg, args.provider)
-    forwarded = list(getattr(args, "claude_args", None) or [])
-    cwd = Path(args.dir).expanduser() if args.dir else None
+    provider = _require_provider(cfg, provider_id)
     if provider.target == "codex":
         return run_codex_isolated(provider, cwd=cwd, codex_args=forwarded)
     if provider.target == "antigravity":
@@ -88,9 +74,21 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return run_isolated(provider, cfg, cwd=cwd, claude_args=forwarded)
 
 
+def _cmd_ui(mode: str = "home") -> int:
+    result = SzSwapApp(initial_mode=mode).run()
+    if isinstance(result, LaunchRequest):
+        return _launch(result.provider_id, result.cwd, [])
+    return 0
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    cwd = Path(args.dir).expanduser() if args.dir else None
+    return _launch(args.provider, cwd, args.claude_args)
+
+
 def _cmd_use(args: argparse.Namespace) -> int:
     target = args.target.strip()
-    if target.lower() in {"off", "anthropic", "default"}:
+    if target.lower() == "off":
         settings_path = restore_anthropic()
         if settings_path.exists():
             print(f"Hot-Swap OFF (Anthropic Direct). Restored: {settings_path}")
@@ -152,7 +150,7 @@ def _cmd_status() -> int:
 def _cmd_fetch(args: argparse.Namespace) -> int:
     cfg = load_config()
     provider = _require_provider(cfg, args.provider)
-    if provider.target == "antigravity":
+    if provider.target == "antigravity" and provider.wire_protocol == "genai":
         token = resolve_env_var(provider.auth_env) or ""
         result = fetch_gemini_models(provider.base_url, token)
     else:
@@ -289,6 +287,44 @@ def _cmd_account(args: argparse.Namespace) -> int:
     return 2
 
 
+def _cmd_resume(args: argparse.Namespace) -> int:
+    if args.all and args.project:
+        raise SessionError("Choose either a project or --all.")
+    folder = None
+    project = args.project
+    if project and (project in (".", "..") or os.path.dirname(project) or project.startswith("~")):
+        folder, project = Path(project).expanduser().resolve(), None
+    items = list_codex_sessions(cwd=folder, project=project, limit=None)
+    if not args.all and not args.project:
+        items = project_sessions(items, Path.cwd())
+    if args.search:
+        items = [item for item in items if item.matches(args.search)]
+    if not items:
+        print("No matching sessions. Try szswap resume --all.")
+        return 0
+
+    def clean(text: str) -> str:
+        return "".join(c if c.isprintable() else " " for c in text)
+
+    for number, item in enumerate(items, 1):
+        when = datetime.fromtimestamp(item.updated_at).strftime("%Y-%m-%d %H:%M")
+        title = item.title or item.uuid[-8:]
+        owner = item.owner_label or "unknown"
+        print(f"{number:2}. {when}  {clean(item.cwd or '—')}  [{clean(owner)}]  {clean(title)[:80]}")
+    if args.list or not sys.stdin.isatty() or not sys.stdout.isatty():
+        return 0
+    try:
+        choice = input("Session number (Enter to cancel) > ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return 0
+    if not choice:
+        return 0
+    if not choice.isdecimal() or len(choice) > len(str(len(items))) or not 1 <= int(choice) <= len(items):
+        raise SessionError("Invalid session number.")
+    selected = items[int(choice) - 1]
+    return resume_codex_session(selected)
+
+
 def _cmd_sessions(args: argparse.Namespace) -> int:
     cwd = None if args.all else Path.cwd()
     sessions = list_codex_sessions(cwd=cwd, limit=max(1, args.limit))
@@ -310,7 +346,7 @@ def _cmd_sessions(args: argparse.Namespace) -> int:
             f"{item.size // 1024:>5}K  {item.uuid}"
         )
     print("\nResume with: codex resume <session>")
-    print("Or open `szswap` -> Codex sessions (resumes with --no-daemon).")
+    print("Or pick by number with `szswap resume --all`.")
     return 0
 
 
@@ -373,7 +409,7 @@ def build_parser() -> argparse.ArgumentParser:
         "use",
         help="Toggle Hot-Swap (~/.claude/settings.json) to a provider, or 'off' / 'anthropic' / 'default'",
     )
-    p_use.add_argument("target", help="Provider ID, 'off', 'anthropic', or 'default'")
+    p_use.add_argument("target", help="Provider ID or 'off'")
 
     sub.add_parser("status", help="Show Hot-Swap status, Claude account, and configured providers")
     p_fetch = sub.add_parser("fetch", help="Fetch and cache available models for a provider")
@@ -428,6 +464,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_account_remove = account_sub.add_parser("remove", help="Delete a saved account")
     p_account_remove.add_argument("target", choices=TARGETS)
     p_account_remove.add_argument("name")
+
+    resume = sub.add_parser("resume", help="Pick a local Codex session by number")
+    resume.add_argument("project", nargs="?", help="Project folder name or path")
+    resume.add_argument("-a", "--all", action="store_true", help="Include every folder")
+    resume.add_argument("-s", "--search", help="Filter by title, path, account or UUID")
+    resume.add_argument("-l", "--list", action="store_true", help="Only list matching sessions")
 
     p_sessions = sub.add_parser(
         "sessions", help="List Codex sessions, including those from other accounts"
@@ -502,6 +544,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_key(args)
         if args.command == "account":
             return _cmd_account(args)
+        if args.command == "resume":
+            return _cmd_resume(args)
         if args.command == "sessions":
             return _cmd_sessions(args)
         if args.command == "providers":

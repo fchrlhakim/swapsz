@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import httpx
 
-from szswap.config import AUTH_MODES, ConfigError, resolve_env_var, validate_base_url
+from szswap.config import AUTH_MODES, ConfigError, resolve_env_var, validate_base_url, validate_models_endpoint
 
 
 class FetchError(RuntimeError):
@@ -38,26 +39,41 @@ def _sanitize_error(message: str, secret: str) -> str:
     return sanitized
 
 
-def build_models_urls(base_url: str, models_endpoint: str = "/v1/models") -> list[str]:
-    """Build ordered candidate URLs for fetching models, avoiding /v1/v1 duplication."""
+def build_models_url(base_url: str, models_endpoint: str = "/v1/models") -> str:
     base = validate_base_url(base_url)
-    endpoint = (models_endpoint or "/v1/models").strip()
-    if endpoint.startswith(("http://", "https://")):
-        return [endpoint]
-    if not endpoint.startswith("/"):
-        endpoint = f"/{endpoint}"
+    endpoint = validate_models_endpoint(models_endpoint)
+    version = endpoint.split("/")[1]
+    if version in {"v1", "v1beta"} and base.endswith("/" + version):
+        base = base[: -len(version) - 1]
+    return base + endpoint
 
-    if base.endswith("/v1") and (endpoint == "/v1" or endpoint.startswith("/v1/")):
-        primary = f"{base}{endpoint[3:]}"
-    else:
-        primary = f"{base}{endpoint}"
 
-    urls: list[str] = [primary]
-    if endpoint == "/v1/models":
-        fallback = f"{base}/models"
-        if fallback not in urls:
-            urls.append(fallback)
-    return urls
+async def _request_models(
+    url: str, headers: dict[str, str], token: str, timeout: float,
+    client: httpx.AsyncClient | None, parse: Callable[[object], list[str]],
+) -> FetchResult:
+    if not token.isascii() or not token.isprintable():
+        raise FetchError("API key must be printable ASCII.")
+    active = client if client is not None else httpx.AsyncClient()
+    try:
+        try:
+            response = await active.get(url, headers=headers, timeout=timeout, follow_redirects=False)
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            raise FetchError(_sanitize_error(f"Request to {url} failed: {exc}", token)) from None
+        if not response.is_success:
+            message = f"HTTP {response.status_code} from {url}"
+            snippet = _sanitize_error(response.text, token).strip()[:200]
+            if snippet:
+                message += f": {snippet}"
+            raise FetchError(_sanitize_error(message, token))
+        try:
+            payload = response.json()
+        except ValueError:
+            raise FetchError(f"Invalid JSON response from {url}.") from None
+        return FetchResult(parse(payload), url, response.status_code)
+    finally:
+        if client is None:
+            await active.aclose()
 
 
 def parse_models_payload(payload: object) -> list[str]:
@@ -122,7 +138,7 @@ async def fetch_models_async(
             )
 
     try:
-        urls = build_models_urls(base_url, models_endpoint)
+        url = build_models_url(base_url, models_endpoint)
     except ConfigError as exc:
         raise FetchError(str(exc)) from None
 
@@ -133,48 +149,7 @@ async def fetch_models_async(
         headers["x-api-key"] = token
         headers["anthropic-version"] = "2023-06-01"
 
-    owns_client = client is None
-    active_client = client if client is not None else httpx.AsyncClient(timeout=timeout)
-    try:
-        last_status = 0
-        last_url = urls[0]
-        for idx, url in enumerate(urls):
-            last_url = url
-            try:
-                response = await active_client.get(url, headers=headers, timeout=timeout)
-            except httpx.HTTPError as exc:
-                msg = _sanitize_error(f"Request to {url} failed: {exc}", token)
-                raise FetchError(msg) from None
-
-            last_status = response.status_code
-            if response.status_code == 404 and idx + 1 < len(urls):
-                continue
-
-            if response.status_code >= 400:
-                snippet = response.text[:200].strip()
-                msg = f"HTTP {response.status_code} from {url}"
-                if snippet:
-                    msg = f"{msg}: {snippet}"
-                raise FetchError(_sanitize_error(msg, token))
-
-            try:
-                payload = response.json()
-            except ValueError:
-                raise FetchError(
-                    _sanitize_error(f"Invalid JSON response from {url}.", token)
-                ) from None
-
-            models = parse_models_payload(payload)
-            return FetchResult(
-                models=models,
-                endpoint_used=url,
-                status_code=response.status_code,
-            )
-
-        raise FetchError(f"HTTP {last_status} from {last_url}.")
-    finally:
-        if owns_client:
-            await active_client.aclose()
+    return await _request_models(url, headers, token, timeout, client, parse_models_payload)
 
 
 def _parse_gemini_payload(payload: object) -> list[str]:
@@ -203,65 +178,15 @@ async def fetch_gemini_models_async(
     timeout: float = 15.0,
     client: httpx.AsyncClient | None = None,
 ) -> FetchResult:
-    """Fetch models from a Gemini-native gateway, with an OpenAI endpoint fallback."""
+    """Use only the native Gemini endpoint and header."""
     try:
-        base = validate_base_url(base_url)
+        url = build_models_url(base_url, "/v1beta/models")
     except ConfigError as exc:
         raise FetchError(str(exc)) from None
-    if not token:
+    if not token.strip():
         raise FetchError("Gemini API key is empty.")
-
     headers = {"x-goog-api-key": token, "Accept": "application/json"}
-    gemini_url = f"{base}/v1beta/models"
-    openai_url = f"{base}/v1/models"
-    owns_client = client is None
-    active_client = client if client is not None else httpx.AsyncClient(timeout=timeout)
-    try:
-        try:
-            response = await active_client.get(
-                gemini_url, headers=headers, params={"key": token}, timeout=timeout
-            )
-        except httpx.HTTPError as exc:
-            raise FetchError(_sanitize_error(f"Request to {gemini_url} failed: {exc}", token)) from None
-
-        if response.status_code == 200:
-            try:
-                payload = response.json()
-                return FetchResult(
-                    models=_parse_gemini_payload(payload),
-                    endpoint_used=gemini_url,
-                    status_code=response.status_code,
-                )
-            except (ValueError, FetchError):
-                pass
-
-        # Some routers only expose the OpenAI-shaped list.
-        try:
-            response = await active_client.get(
-                openai_url,
-                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-                timeout=timeout,
-            )
-        except httpx.HTTPError as exc:
-            raise FetchError(_sanitize_error(f"Request to {openai_url} failed: {exc}", token)) from None
-        if response.status_code >= 400:
-            snippet = response.text[:200].strip()
-            message = f"HTTP {response.status_code} from {gemini_url} and {openai_url}"
-            if snippet:
-                message = f"{message}: {snippet}"
-            raise FetchError(_sanitize_error(message, token))
-        try:
-            payload = response.json()
-        except ValueError:
-            raise FetchError(f"Invalid JSON response from {openai_url}.") from None
-        return FetchResult(
-            models=parse_models_payload(payload),
-            endpoint_used=openai_url,
-            status_code=response.status_code,
-        )
-    finally:
-        if owns_client:
-            await active_client.aclose()
+    return await _request_models(url, headers, token, timeout, client, _parse_gemini_payload)
 
 
 def fetch_gemini_models(

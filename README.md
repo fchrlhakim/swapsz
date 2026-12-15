@@ -1,6 +1,6 @@
 # szSwap
 
-Two switchers in one CLI/TUI:
+Manage providers, accounts and local Codex sessions from one terminal.
 
 - **Providers** — point a CLI or the Antigravity desktop app at an API gateway:
   Anthropic-compatible routers for Claude Code, Responses-API routers for Codex,
@@ -8,7 +8,7 @@ Two switchers in one CLI/TUI:
   per target; isolated launches.
 - **Accounts (Claude Code, Codex & Antigravity)** — save several subscription
   logins and switch between them without logging out.
-- **Codex sessions inside Accounts** — with the Codex target selected, the
+- **Codex sessions** — with the Codex target selected, the
   Accounts screen lists local rollouts (including other accounts') and resumes
   any of them by UUID.
 
@@ -66,7 +66,7 @@ plain CLI; nothing requires hand-editing `~/.claude/settings.json` or
 **Shared**
 
 - **Interactive TUI** (`szswap` / `szswap ui`) with a landing screen to choose
-  **Providers & Mapping** or **Accounts** (Codex sessions live inside Accounts).
+  **Providers & Mapping**, **Accounts** or **Codex Sessions**.
 - **Secrets never land in `config.toml`**: provider API keys pasted in the UI go
   to `~/.szswap/secrets.json` (mode `0600`); the config only stores env var names.
 - **Atomic, owner-only storage** for settings, state, snapshots and keys.
@@ -112,10 +112,14 @@ bunx szswap --help
 
 The npm/bun package is a thin wrapper around the Python program: it creates a
 private virtualenv at `~/.szswap/venv` (override with `SZSWAP_VENV`), installs
-the Python sources into it — using `uv` when available, `pip` otherwise — and
+the Python sources with `pip` and
 reuses it for every later run. Nothing runs at install time; the first `szswap`
 invocation performs the one-time setup, so `postinstall` restrictions (bun
 blocks them by default) and npm's git-install lifecycle bug do not matter.
+
+The wrapper uses `python3` on macOS/Linux and `python` on Windows. Set
+`SZSWAP_PYTHON` to choose a specific interpreter with venv and pip support.
+A missing interpreter or failed installation stops setup and reports an error.
 
 ### From source (development)
 
@@ -139,10 +143,10 @@ npm pack                     # szswap-<version>.tgz for the npm/bun wrapper
 Run `szswap`. The landing screen asks which mode you want:
 
 - **Providers & Mapping** — API gateways and Claude model overrides;
-- **Accounts** — which Claude Code / Codex login is active, plus the Codex
-  session list.
+- **Accounts** — capture and switch saved logins.
+- **Codex Sessions** — search local projects and continue a conversation.
 
-`p` / `a` jump straight to a mode, `Esc` on the provider dashboard returns to the
+`p` / `a` / `s` jump straight to a mode, `Esc` on the provider dashboard returns to the
 menu, and `szswap ui --mode providers|accounts` skips the menu.
 
 ### Claude Code, through a gateway
@@ -200,6 +204,7 @@ In the TUI both are under **Accounts** (or press `s` on the provider dashboard).
 | Command | Applies to | Description |
 | --- | --- | --- |
 | `szswap` / `szswap ui [--mode home\|providers\|accounts]` | all | Launch the TUI, optionally skipping the mode menu |
+| `szswap resume [PROJECT] [-a] [-l] [-s QUERY]` | Codex | Pick a session by number with the current login |
 | `szswap sessions [--all] [--limit N]` | Codex | List Codex rollouts with owner account and UUID (`--all` = every folder) |
 | `szswap --version` | — | Print the version (useful after an update) |
 
@@ -221,7 +226,7 @@ Antigravity are launch-only).
 | Command | Description |
 | --- | --- |
 | `szswap run <provider> [--dir PATH] [-- <cli_args>...]` | Launch an isolated session for a Claude Code **or Codex** provider; unknown flags are forwarded to that CLI |
-| `szswap use <provider\|off\|anthropic\|default>` | Toggle Hot-Swap in `~/.claude/settings.json`; `off` restores the previous values |
+| `szswap use <provider\|off>` | Toggle Hot-Swap in `~/.claude/settings.json`; `off` restores the previous values |
 | `szswap status` | Hot-Swap state, detected Claude account, configured providers |
 | `szswap fetch <provider>` | Fetch and cache models from the provider's models endpoint |
 | `szswap key set\|clear <provider>` | Store (prompted) or remove an API key in `~/.szswap/secrets.json` |
@@ -252,8 +257,9 @@ szswap generates that file inside its own profile and never edits
    sent at launch) and a **Permission Mode**.
 4. In the right panel, map each **Codex model** to a provider model: the table
    lists the models from this Codex build (`codex debug models`); click/Enter a
-   row and pick the provider model, or **+ Codex Model** to add an id. Empty rows
-   fall back to the default model.
+   row and pick the provider model. Each mapping requires a known source and
+   a distinct destination. With mappings enabled, the default must be a mapped
+   destination or an exact model ID in the installed Codex catalog.
 5. **▶ Launch** or `szswap run router`.
 
 The mapping is real: szswap generates a Codex model catalog (`models.json`) and
@@ -314,16 +320,15 @@ This is the only Antigravity provider mode; the old `agy` CLI target is gone.
 | `AGY_LLM_GATEWAY_HEADERS` | optional custom headers |
 
 1. Providers → **+ Add Provider** → **Target: Antigravity**
-2. Gateway origin, paste the key, **Fetch Models**
-3. Set the **Default App Model**, **Wire Protocol**, optional headers
+2. Enter the gateway origin and key, then select the **Wire Protocol**.
+3. Choose **Fetch Models** and set the **Default App Model**.
 4. The right-hand table lists the built-in Antigravity models (Gemini 4 Neon,
    Hydrogen, Carbon, Argon, Flash, …) read from `agy models`. Map each one to a
    gateway model; the mapped ids, the default and the fetched models make up
    `AGY_LLM_GATEWAY_MODELS`. Click a row and pick the gateway model, or
-   **+ Antigravity Model** to add a custom id. The catalog is read from the
-   installed sign-in helper; before Fetch it reflects the signed-in Google
-   account, and Fetch with a gateway key reloads the full list (Neon, Hydrogen,
-   Carbon, Argon, Flash, …).
+   **+ Antigravity Model** to add a custom id. The helper reads local slots.
+   Fetch sends the gateway key only to the configured provider. Select
+   `genai` for `/v1beta/models` or `openai` for the configured models path.
 5. **▶ Launch** or `szswap run agw`
 
 **Quit Antigravity.app completely first.** A running Electron instance ignores
@@ -373,7 +378,7 @@ The `*` in `szswap account list` marks the login that is active right now.
 - Live credential: `$CODEX_HOME/auth.json` (`~/.codex` by default). Only the
   `file` credential store is supported; `keyring` and `ephemeral` are refused
   with instructions to set `cli_auth_credentials_store = "file"` and log in
-  again. `auto` works only while `auth.json` exists.
+  again. Explicit `auto` is rejected because the credential backend is ambiguous.
 - **Adding** runs `codex login` in a throwaway `CODEX_HOME` (config copied, file
   store forced, `OPENAI_API_KEY`/`CODEX_*` stripped), so the current login is
   never signed out. The new login is snapshotted and the temporary home is
@@ -402,22 +407,9 @@ The `*` in `szswap account list` marks the login that is active right now.
   (`app_storage.json`) as a display hint.
 - One ChatGPT email can belong to several workspaces; those are distinct accounts
   (matched by workspace id), so select by account id rather than email.
-- **Codex scopes sessions to the account that created them.** Each rollout file
-  records `account_scoped: true` and `creator_account_id`, and `/resume` lists
-  only the active account's sessions. Sessions from other accounts stay in
-  `$CODEX_HOME/sessions` and reappear when you switch back; szswap never deletes
-  them.
-- The `/resume` **picker** is what filters by account; opening a thread directly
-  by UUID still works, so you can continue another account's session under the
-  current one:
-
-  ```bash
-  codex resume 01a26f7d-ecc2-79b3-b2b7-cf0a120a3e73
-  ```
-
-  The UUID is the suffix of `rollout-<timestamp>-<uuid>.jsonl` under
-  `$CODEX_HOME/sessions`. `codex resume --all` widens the picker to every
-  working directory, but the account filter still applies there.
+- Use `szswap resume -a` to browse local sessions across accounts. The picker
+  reads active rollouts in `$CODEX_HOME/sessions`. Codex decides whether the
+  current account can open a selected conversation.
 - Avoid `codex login` / `codex logout` for switching: it replaces the live login
   and may invalidate the previous session. Use `szswap account login` instead.
 - Verify inside a session with `/status`; `codex login status` only reports the
@@ -441,12 +433,9 @@ The `*` in `szswap account list` marks the login that is active right now.
 
 ### Sessions (Codex)
 
-Inside **Accounts**, selecting the **Codex** target adds a sessions panel under
-the account list, newest first:
-
-| When | Project | Owner | Size | Session |
-| --- | --- | --- | --- | --- |
-| 12-13 20:46 | seeizsolvers | work | 1418K | 01a26f7d-…-cf0a120a3e73 |
+Press `s` on the home screen or select Codex in **Accounts**. Type in the
+search field to filter by project path, title, saved account or UUID. Words
+match together, ignoring case. Press Enter to focus results.
 
 - **Resume** (`Enter` on a row) runs `codex --no-daemon resume <uuid>` in the
   session's original folder with the login that is active now.
@@ -454,17 +443,30 @@ the account list, newest first:
 - **All folders** toggles between the current directory and every directory.
 
 If the session belongs to another saved account, szswap asks whether to resume
-here (cross-account, by UUID) or switch first. Sessions whose owner is not saved
-are resumed with the current login after a warning. The panel disappears for the
+here (cross-account, by UUID) or switch first. If the owner is unavailable,
+the dialog offers the current login or cancellation. The panel disappears for the
 Claude Code target.
 
-The CLI equivalent prints the same table, so you can resume manually:
+Use the CLI picker to resume with the current login. It searches the current
+directory first, then the nearest parent with sessions within the repository.
+It stops before your home directory or filesystem root. Select a number or press Enter to cancel.
 
 ```bash
-szswap sessions                 # current folder
-szswap sessions --all --limit 20
-codex resume 01a26f7d-ecc2-79b3-b2b7-cf0a120a3e73
+szswap resume                 # current project
+szswap resume my-project      # folder name across accounts
+szswap resume ./my-project    # exact directory
+szswap resume -a              # every folder
+szswap resume -al             # list without prompting
+szswap resume -a -s "work api" # search across projects
+szswap sessions --all --limit 20  # existing UUID and size listing
 ```
+
+The picker hides metadata-only rollouts and reads local session details and names from Codex's
+`session_index.jsonl`. To override a name locally, map a full session UUID
+to a label in `$SZSWAP_HOME/session-labels.json` (default
+`~/.szswap/session-labels.json`). Redirecting input or output lists sessions
+without launching Codex. Resuming uses the original project directory and
+requires the current login to have access.
 
 ### What is stored where
 
@@ -587,7 +589,7 @@ default_provider = "mygw"
 share_projects_history = true
 
 # Optional: extra Claude model IDs always shown in the override matrix,
-# on top of the built-in fallback list (see src/szswap/catalog.py).
+# on top of the built-in model slots (see src/szswap/catalog.py).
 claude_model_slots = ["claude-opus-5-5", "claude-sonnet-5-5"]
 
 [providers.mygw]
@@ -597,7 +599,7 @@ base_url = "https://api.example.com"
 auth_mode = "bearer" # "bearer" or "x-api-key"
 auth_env = "MY_GATEWAY_API_KEY"
 models_endpoint = "/v1/models"
-target = "claude" # "claude" or "codex" (Codex providers are launch-only)
+target = "claude" # claude, codex or antigravity
 default_model = ""
 permission_mode = "" # "", "default", "acceptEdits", "plan", "bypassPermissions"
 cached_models = []
@@ -681,7 +683,7 @@ rm -rf ~/.szswap/venv && szswap --version
 ## Security Notes
 
 - `config.toml` only stores `auth_env` (the environment variable name), never secret values.
-- Provider keys pasted in the UI live in `~/.szswap/secrets.json` (mode `0600`, owner-only). Resolution order is: process env → secrets file → Windows user/machine registry. Deleting the provider removes its key unless another provider shares the same env var.
+- Provider keys pasted in the UI live in `~/.szswap/secrets.json` (mode `0600`, owner-only). A defined environment variable takes precedence. An empty variable disables the key. Unset it to use the stored value. Deleting the provider removes its key unless another provider shares the same env var.
 - Login snapshots live in `~/.szswap/accounts/` with mode `0600`. They contain the same access/refresh tokens as the live login, so treat that directory like a password store.
 - **Mode A (`szswap run`)** injects the token through the process environment only; it is never written into the profile's `settings.json`.
 - **Codex providers** are launch-only: the generated profile config contains the `env_key` *name*, never the key, and the real `~/.codex/config.toml` / `auth.json` are not modified.
@@ -689,7 +691,12 @@ rm -rf ~/.szswap/venv && szswap --version
 - **Mode B (`szswap use`)** writes the resolved token into `~/.claude/settings.json` (`env.ANTHROPIC_AUTH_TOKEN` or `env.ANTHROPIC_API_KEY`) as required by Claude Code's settings file, and sets the file mode to `0600`.
 - **Account switching** writes `~/.codex/auth.json` / the Claude credential store with mode `0600`, and the macOS Keychain item the way Claude Code itself writes it (secret passed over stdin as hex, never in argv).
 - Before the first Hot-Swap, the previous `env` / `modelOverrides` / `permissions.defaultMode` values are snapshotted to `~/.szswap/state.json` (mode `0600`). `szswap use off` restores them exactly.
-- Invalid provider entries in `config.toml` are skipped with a warning instead of making the whole configuration unreadable.
+- Invalid configuration, unreadable keys and incomplete restore snapshots stop
+  the affected operation. Keep a private copy of older settings before editing.
+  Each provider needs an explicit `target` of `claude`, `codex` or `antigravity`.
+  Use the exact permission names in the tables above. Only `use off` restores
+  a snapshot. Model discovery takes a path on the provider host and sends a
+  single request. Set `models_endpoint = "/models"` if the gateway uses that path.
 
 ## Development
 

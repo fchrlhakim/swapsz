@@ -74,3 +74,14 @@ def test_venv_paths_follow_env_overrides(tmp_path: Path) -> None:
     assert Path(result.stdout.strip()) == venv / "bin" / "python" or result.stdout.strip().endswith(
         "python.exe"
     )
+
+
+def test_explicit_missing_python_does_not_launch_another(tmp_path):
+    import os
+    script = f'require({json.dumps(str(BOOTSTRAP))}).findPython()'
+    result = subprocess.run(
+        [NODE, "-e", script], capture_output=True, text=True, timeout=10,
+        env={**os.environ, "SZSWAP_PYTHON": str(tmp_path / "missing")},
+    )
+    assert result.returncode != 0
+    assert "SZSWAP_PYTHON" in result.stderr

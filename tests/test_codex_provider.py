@@ -124,6 +124,7 @@ def test_missing_model_is_written_without_model_key(env: dict[str, Path]) -> Non
 def _fake_catalog(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
     catalog = {
         "models": [
+            {"slug": "gpt-5.5", "display_name": "GPT-5.5", "visibility": "hide"},
             {
                 "slug": "gpt-6.3-astra",
                 "display_name": "GPT-6.3-Astra",
@@ -199,8 +200,9 @@ def test_list_codex_models_hides_hidden_entries(
 
 
 def test_codex_permission_mode_validation() -> None:
-    assert _codex_provider(permission_mode="yolo").permission_mode == "bypass"
-    assert _codex_provider(permission_mode="readonly").permission_mode == "read-only"
+    for alias in ("yolo", "readonly"):
+        with pytest.raises(ConfigError):
+            _codex_provider(permission_mode=alias)
     with pytest.raises(ConfigError, match="Codex permission mode"):
         _codex_provider(permission_mode="acceptEdits")
 

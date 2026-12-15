@@ -39,23 +39,19 @@ def _provider(**overrides: object) -> ProviderConfig:
     [
         ("", ""),
         ("inherit", ""),
-        ("none", ""),
         ("default", "default"),
         ("acceptEdits", "acceptEdits"),
-        ("accept-edits", "acceptEdits"),
         ("plan", "plan"),
-        ("bypass", "bypassPermissions"),
-        ("BYPASSPERMISSIONS", "bypassPermissions"),
-        ("bypass_permissions", "bypassPermissions"),
     ],
 )
 def test_validate_permission_mode(raw: str, expected: str) -> None:
     assert validate_permission_mode(raw) == expected
 
 
-def test_validate_permission_mode_rejects_unknown() -> None:
+@pytest.mark.parametrize("alias", ["none", "accept-edits", "bypass", "BYPASSPERMISSIONS", "bypass_permissions", "yolo"])
+def test_validate_permission_mode_rejects_unknown(alias: str) -> None:
     with pytest.raises(ConfigError, match="Permission mode"):
-        validate_permission_mode("yolo")
+        validate_permission_mode(alias)
 
 
 def test_config_roundtrips_permission_mode(tmp_path: Path) -> None:
@@ -231,3 +227,12 @@ def test_hotswap_leaves_permissions_untouched_when_inheriting(
     apply_hotswap(_provider(), claude_dir=cdir, szswap_dir=tmp_path / "szswap")
     swapped = json.loads(settings_path.read_text(encoding="utf-8"))
     assert swapped["permissions"] == original["permissions"]
+
+
+def test_inherit_does_not_keep_previous_provider_mode(tmp_path, monkeypatch):
+    monkeypatch.setenv("SZ_API_KEY", "dummy")
+    path = tmp_path / "settings.json"
+    path.write_text('{"permissions":{"defaultMode":"plan"}}')
+    apply_hotswap(_provider(permission_mode="acceptEdits"), tmp_path, tmp_path)
+    apply_hotswap(_provider(permission_mode=""), tmp_path, tmp_path)
+    assert json.loads(path.read_text())["permissions"]["defaultMode"] == "plan"

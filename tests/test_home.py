@@ -141,3 +141,28 @@ def test_cli_ui_accepts_mode() -> None:
     assert parser.parse_args(["ui"]).mode == "home"
     assert parser.parse_args(["ui", "--mode", "accounts"]).mode == "accounts"
     assert parser.parse_args(["ui", "--mode", "providers"]).mode == "providers"
+
+
+async def test_sessions_shortcut_and_search(env, monkeypatch):
+    from textual.widgets import DataTable, Input, Select
+    from szswap.sessions import CodexSession
+    import szswap.accounts_tui as view
+
+    item = CodexSession("11111111-2222-3333-4444-555555555555", env["tmp"] / "a.jsonl",
+                        str(Path.cwd()), None, 1000, 1024, None, None, "office", False, "Refactor")
+    monkeypatch.setattr(view, "list_codex_sessions", lambda **kw: [item])
+    app = SzSwapApp()
+    async with app.run_test(size=(110, 32)) as pilot:
+        await pilot.press("s")
+        await pilot.pause()
+        screen = app.screen
+        assert screen.query_one("#sel-account-target", Select).value == "codex"
+        search = screen.query_one("#acc-session-search", Input)
+        table = screen.query_one("#acc-sessions-table", DataTable)
+        search.value = "missing"
+        await pilot.pause()
+        assert table.row_count == 0
+        search.value = "OFFICE refact"
+        await pilot.pause()
+        assert table.row_count == 1
+        assert screen._selected_session() == item

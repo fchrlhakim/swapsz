@@ -119,6 +119,14 @@ def _read_json_dict(path: Path, *, strict: bool = False) -> dict[str, Any]:
     return data
 
 
+def _read_settings(path: Path) -> dict[str, Any]:
+    data = _read_json_dict(path, strict=True)
+    for key in ("env", "permissions", "modelOverrides"):
+        if key in data and not isinstance(data[key], dict):
+            raise EngineError(f"Expected an object for {key} in {path}.")
+    return data
+
+
 def _write_json_atomic(path: Path, data: dict[str, Any]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
@@ -222,7 +230,7 @@ def read_claude_account_readonly(claude_dir: Path | None = None) -> str | None:
 def get_status(cfg: AppConfig, claude_dir: Path | None = None) -> RuntimeStatus:
     """Inspect current Claude Code settings.json and match against configured providers."""
     cdir = claude_dir if claude_dir is not None else get_claude_dir()
-    settings = _read_json_dict(cdir / "settings.json", strict=False)
+    settings = _read_settings(cdir / "settings.json")
     env = settings.get("env")
     env_dict = env if isinstance(env, dict) else {}
 
@@ -300,7 +308,7 @@ def prepare_isolated_profile(
         if src_file.is_file():
             shutil.copy2(src_file, profile_dir / filename)
 
-    orig_settings = _read_json_dict(cdir / "settings.json", strict=False)
+    orig_settings = _read_settings(cdir / "settings.json")
     isolated_settings: dict[str, Any] = {
         key: copy.deepcopy(orig_settings[key])
         for key in _SAFE_SETTINGS_KEYS
@@ -320,10 +328,9 @@ def prepare_isolated_profile(
 
 
 def _resolve_claude_executable() -> str:
-    for candidate in ("claude", "claude.cmd", "claude.exe"):
-        found = shutil.which(candidate)
-        if found:
-            return found
+    found = shutil.which("claude")
+    if found:
+        return found
     raise EngineError("Could not locate 'claude' executable on PATH.")
 
 
@@ -495,10 +502,7 @@ def _bundled_codex_catalog() -> dict[str, dict[str, Any]]:
 
 def list_codex_models() -> list[tuple[str, str]]:
     """(slug, display_name) of the Codex models Codex itself lists."""
-    try:
-        catalog = _bundled_codex_catalog()
-    except EngineError:
-        return []
+    catalog = _bundled_codex_catalog()
     rows: list[tuple[str, str]] = []
     for slug, entry in catalog.items():
         if entry.get("visibility") == "hide":
@@ -520,20 +524,18 @@ def write_codex_model_catalog(provider: ProviderConfig, profile_dir: Path) -> Pa
     entries: dict[str, dict[str, Any]] = {}
     for source_slug, target_slug in provider.model_overrides.items():
         template = bundled.get(source_slug)
-        if template is None or target_slug in entries:
-            continue
+        if template is None:
+            raise EngineError(f"Unknown Codex source model '{source_slug}'. Refresh the mapping.")
+        if target_slug in entries:
+            raise EngineError(f"Duplicate Codex target model '{target_slug}'.")
         entry = dict(template)
         entry["slug"] = target_slug
         entries[target_slug] = entry
 
-    if not entries:
-        raise EngineError(
-            "None of the mapped Codex models exist in this Codex build; "
-            "reopen the provider editor to refresh the model list."
-        )
-
     if provider.default_model and provider.default_model not in entries:
-        template = next(iter(bundled.values()))
+        template = bundled.get(provider.default_model)
+        if template is None:
+            raise EngineError("Map the default provider model to a Codex model before launch.")
         entry = dict(template)
         entry["slug"] = provider.default_model
         entry["display_name"] = provider.default_model
@@ -571,10 +573,9 @@ def write_codex_model_catalog(provider: ProviderConfig, profile_dir: Path) -> Pa
 
 
 def _resolve_codex_executable() -> str:
-    for candidate in ("codex", "codex.cmd", "codex.exe"):
-        found = shutil.which(candidate)
-        if found:
-            return found
+    found = shutil.which("codex")
+    if found:
+        return found
     raise EngineError("Could not locate 'codex' executable on PATH.")
 
 
@@ -715,61 +716,36 @@ def run_codex_isolated(
 # ---------------------------------------------------------------------------
 
 
-def list_antigravity_models(api_key: str | None = None) -> list[tuple[str, str]]:
-    """Built-in Antigravity models (id, label), read from the sign-in helper.
-
-    Read-only: runs ``agy models`` so the editor can offer Neon/Hydrogen/Carbon/…
-    as mapping slots. When a gateway API key is available it is passed along in
-    ``GEMINI_API_KEY`` mode, which lists the full catalog instead of only the
-    models of the currently signed-in Google account.
-    """
-    binary = shutil.which("agy") or shutil.which("agy.exe")
+def list_antigravity_models() -> list[tuple[str, str]]:
+    """Read the local catalog without sending provider secrets to the helper."""
+    binary = shutil.which("agy")
     if not binary:
-        return []
-
-    def _run(with_key: bool) -> list[tuple[str, str]]:
-        command = [binary]
-        env = dict(os.environ)
-        for name in ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_API_KEY"):
-            env.pop(name, None)
-        if with_key:
-            command.extend(["--settings", '{"modelProvider": "gemini"}'])
-            env["GEMINI_API_KEY"] = api_key or ""
-        command.append("models")
-        try:
-            result = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-                env=env,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return []
-        if result.returncode != 0:
-            return []
-        rows: list[tuple[str, str]] = []
-        for line in result.stdout.splitlines():
-            parts = line.split("\t")
-            if len(parts) < 2:
-                continue
-            model_id, label = parts[0].strip(), parts[1].strip()
-            if model_id:
-                rows.append((model_id, label or model_id))
-        return rows
-
-    if api_key:
-        rows = _run(True)
-        if rows:
-            return rows
-    return _run(False)
-
+        raise EngineError("Install agy to load Antigravity model slots.")
+    env = dict(os.environ)
+    for name in ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_API_KEY"):
+        env.pop(name, None)
+    try:
+        result = subprocess.run(
+            [binary, "models"], capture_output=True, text=True,
+            timeout=30, check=True, env=env,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise EngineError("Could not load the local agy model list.") from exc
+    rows = []
+    for line in result.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[0].strip():
+            rows.append((parts[0].strip(), parts[1].strip() or parts[0].strip()))
+    if not rows:
+        raise EngineError("agy returned no model slots.")
+    return rows
 
 
 def _resolve_antigravity_app() -> str:
     override = os.environ.get("SZSWAP_ANTIGRAVITY_APP", "").strip()
-    if override and Path(override).is_file():
+    if override:
+        if not Path(override).is_file():
+            raise EngineError("SZSWAP_ANTIGRAVITY_APP does not point to an executable file.")
         return override
     candidates = [
         Path("/Applications/Antigravity.app/Contents/MacOS/Antigravity"),
@@ -865,9 +841,20 @@ def _state_path(szswap_dir: Path | None = None) -> Path:
 
 
 def _load_state(path: Path) -> dict[str, Any]:
-    state = _read_json_dict(path, strict=False)
-    if not isinstance(state.get("hotswap"), dict):
-        state["hotswap"] = {}
+    if not path.exists():
+        return {"hotswap": {}}
+    state = _read_json_dict(path, strict=True)
+    if state.get("version") != _STATE_VERSION or not isinstance(state.get("hotswap"), dict):
+        raise EngineError(f"Invalid hot-swap state in {path}.")
+    for entry in state["hotswap"].values():
+        if not (isinstance(entry, dict) and isinstance(entry.get("saved_env"), dict)
+                and set(MANAGED_ENV_KEYS) <= entry["saved_env"].keys()
+                and isinstance(entry.get("saved_has_model_overrides"), bool)
+                and isinstance(entry.get("saved_model_overrides"), dict)
+                and isinstance(entry.get("saved_has_permissions"), bool)
+                and "saved_permissions_default_mode" in entry
+                and isinstance(entry["saved_permissions_default_mode"], (str, type(None)))):
+            raise EngineError(f"Incomplete hot-swap snapshot in {path}.")
     return state
 
 
@@ -877,10 +864,7 @@ def _save_state(path: Path, state: dict[str, Any]) -> None:
         state["version"] = _STATE_VERSION
         _write_json_atomic(path, state)
         return
-    try:
-        path.unlink()
-    except OSError:
-        pass
+    path.unlink(missing_ok=True)
 
 
 def _claude_dir_key(claude_dir: Path) -> str:
@@ -911,6 +895,20 @@ def _snapshot_settings(settings: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _set_permissions(settings: dict[str, Any], snapshot: dict[str, Any], mode: str = "") -> None:
+    """Inherit the original mode, even when changing providers mid-swap."""
+    permissions = dict(settings.get("permissions", {}))
+    value = mode or snapshot["saved_permissions_default_mode"]
+    if value is None:
+        permissions.pop("defaultMode", None)
+    else:
+        permissions["defaultMode"] = value
+    if permissions or snapshot["saved_has_permissions"]:
+        settings["permissions"] = permissions
+    else:
+        settings.pop("permissions", None)
+
+
 def apply_hotswap(
     provider: ProviderConfig,
     claude_dir: Path | None = None,
@@ -919,8 +917,7 @@ def apply_hotswap(
     """Apply Mode B hotswap directly to Claude Code's settings.json atomically."""
     if provider.target != "claude":
         raise EngineError(
-            f"Provider '{provider.id}' targets Codex and is launch-only; "
-            "hot-swap would rewrite ~/.codex/config.toml."
+            f"Provider '{provider.id}' targets {provider.target} and is launch-only."
         )
     if provider.auth_mode not in AUTH_MODES:
         raise EngineError(f"Unsupported auth mode '{provider.auth_mode}'.")
@@ -928,7 +925,7 @@ def apply_hotswap(
 
     cdir = claude_dir if claude_dir is not None else get_claude_dir()
     settings_path = cdir / "settings.json"
-    settings = _read_json_dict(settings_path, strict=True)
+    settings = _read_settings(settings_path)
 
     # Snapshot the previous values exactly once per Claude dir, before the first
     # overwrite, so `restore_anthropic` never destroys the user's own settings.
@@ -967,13 +964,7 @@ def apply_hotswap(
     else:
         settings.pop("modelOverrides", None)
 
-    if provider.permission_mode:
-        raw_permissions = settings.get("permissions")
-        permissions: dict[str, Any] = (
-            dict(raw_permissions) if isinstance(raw_permissions, dict) else {}
-        )
-        permissions["defaultMode"] = provider.permission_mode
-        settings["permissions"] = permissions
+    _set_permissions(settings, hotswap[dir_key], provider.permission_mode)
 
     try:
         written = _write_json_atomic(settings_path, settings)
@@ -1001,62 +992,30 @@ def restore_anthropic(
     state = _load_state(state_file)
     hotswap = state["hotswap"]
     dir_key = _claude_dir_key(cdir)
-    raw_entry = hotswap.get(dir_key)
-    entry: dict[str, Any] | None = raw_entry if isinstance(raw_entry, dict) else None
-
+    entry = hotswap.get(dir_key)
+    if entry is None:
+        if not settings_path.exists():
+            return settings_path
+        raise EngineError("No hot-swap snapshot for this folder. Settings left unchanged.")
     if not settings_path.exists():
-        # Nothing to restore; never create a settings file just to write blanks.
-        if entry is not None:
-            hotswap.pop(dir_key, None)
-            _save_state(state_file, state)
-        return settings_path
+        raise EngineError("Settings file missing. The hot-swap snapshot was preserved.")
 
-    settings = _read_json_dict(settings_path, strict=True)
-    raw_env = settings.get("env")
-    env_dict: dict[str, Any] = dict(raw_env) if isinstance(raw_env, dict) else {}
-
-    if entry is not None:
-        saved_env = entry.get("saved_env")
-        saved_env = saved_env if isinstance(saved_env, dict) else {}
-        for key in MANAGED_ENV_KEYS:
-            if key not in saved_env:
-                continue
-            previous = saved_env[key]
-            if previous is None:
-                env_dict.pop(key, None)
-            else:
-                env_dict[key] = previous
-        if entry.get("saved_has_model_overrides"):
-            saved_overrides = entry.get("saved_model_overrides")
-            settings["modelOverrides"] = (
-                dict(saved_overrides) if isinstance(saved_overrides, dict) else {}
-            )
+    settings = _read_settings(settings_path)
+    env_dict = dict(settings.get("env", {}))
+    for key in MANAGED_ENV_KEYS:
+        previous = entry["saved_env"][key]
+        if previous is None:
+            env_dict.pop(key, None)
         else:
-            settings.pop("modelOverrides", None)
-
-        raw_permissions = settings.get("permissions")
-        permissions: dict[str, Any] = (
-            dict(raw_permissions) if isinstance(raw_permissions, dict) else {}
-        )
-        saved_mode = entry.get("saved_permissions_default_mode")
-        if saved_mode is None:
-            permissions.pop("defaultMode", None)
-        else:
-            permissions["defaultMode"] = saved_mode
-        if permissions:
-            settings["permissions"] = permissions
-        else:
-            settings.pop("permissions", None)
+            env_dict[key] = previous
+    if entry["saved_has_model_overrides"]:
+        settings["modelOverrides"] = entry["saved_model_overrides"]
     else:
-        # Legacy install (no snapshot): fall back to clearing managed keys only.
-        for key in MANAGED_ENV_KEYS:
-            env_dict[key] = ""
         settings.pop("modelOverrides", None)
-
+    _set_permissions(settings, entry)
     settings["env"] = env_dict
     written = _write_json_atomic(settings_path, settings)
 
-    if entry is not None:
-        hotswap.pop(dir_key, None)
-        _save_state(state_file, state)
+    hotswap.pop(dir_key)
+    _save_state(state_file, state)
     return written

@@ -34,16 +34,10 @@ from szswap.engine import (
 )
 from szswap.fetcher import (
     FetchError,
-    build_models_urls,
+    build_models_url,
     fetch_models_async,
     parse_models_payload,
 )
-
-
-@pytest.fixture(autouse=True)
-def _disable_winreg_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep env lookups deterministic even on Windows hosts with user registry vars."""
-    monkeypatch.setattr("szswap.config._resolve_windows_registry_env", lambda _name: None)
 
 
 # ---------------------------------------------------------------------------
@@ -191,17 +185,12 @@ def test_load_config_missing_without_env_returns_empty(
 # ---------------------------------------------------------------------------
 
 
-def test_build_models_urls_avoids_double_v1_and_adds_fallback() -> None:
-    assert build_models_urls("https://api.example.com", "/v1/models") == [
-        "https://api.example.com/v1/models",
-        "https://api.example.com/models",
-    ]
-    assert build_models_urls("https://api.example.com/v1", "/v1/models") == [
-        "https://api.example.com/v1/models",
-    ]
-    assert build_models_urls("https://api.example.com/v1/", "/v1/custom") == [
-        "https://api.example.com/v1/custom",
-    ]
+def test_models_url_uses_one_endpoint():
+    for base in ("https://api.example.com", "https://api.example.com/v1/"):
+        assert build_models_url(base) == "https://api.example.com/v1/models"
+    assert build_models_url("https://api.example.com", "/models") == "https://api.example.com/models"
+    with pytest.raises(ConfigError):
+        build_models_url("https://api.example.com", "https://different.example/models")
 
 
 def test_parse_models_payload_formats_and_dedup() -> None:
@@ -241,7 +230,7 @@ async def test_fetch_models_async_bearer_200(monkeypatch: pytest.MonkeyPatch) ->
 
 
 @pytest.mark.asyncio
-async def test_fetch_models_async_x_api_key_and_404_fallback(
+async def test_fetch_models_async_x_api_key_stops_on_404(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("TEST_KEY", "xapi-secret-999")
@@ -251,24 +240,12 @@ async def test_fetch_models_async_x_api_key_and_404_fallback(
     def handler(request: httpx.Request) -> httpx.Response:
         requested_urls.append(str(request.url))
         seen_headers.update(dict(request.headers))
-        if request.url.path == "/v1/models":
-            return httpx.Response(404, text="not found")
-        return httpx.Response(200, json={"models": ["fallback-model"]})
+        return httpx.Response(404, text="not found")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        result = await fetch_models_async(
-            base_url="https://proxy.example.com",
-            auth_mode="x-api-key",
-            auth_env="TEST_KEY",
-            client=client,
-        )
-
-    assert requested_urls == [
-        "https://proxy.example.com/v1/models",
-        "https://proxy.example.com/models",
-    ]
-    assert result.endpoint_used == "https://proxy.example.com/models"
-    assert result.models == ["fallback-model"]
+        with pytest.raises(FetchError, match="404"):
+            await fetch_models_async("https://proxy.example.com", "x-api-key", "TEST_KEY", client=client)
+    assert requested_urls == ["https://proxy.example.com/v1/models"]
     assert seen_headers.get("x-api-key") == "xapi-secret-999"
     assert seen_headers.get("anthropic-version") == "2023-06-01"
 
@@ -503,3 +480,18 @@ def test_mode_b_hotswap_and_restore_anthropic_preserve_unrelated_settings(
     assert restored_status.matched_provider_id is None
     assert restored_status.model_overrides == {}
     assert restored_status.nonessential_disabled is False
+
+
+@pytest.mark.asyncio
+async def test_model_request_never_follows_redirects():
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.host)
+        return httpx.Response(307, headers={"Location": "https://unrelated.example/models"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True) as client:
+        with pytest.raises(FetchError, match="307"):
+            await fetch_models_async("https://gateway.example", "x-api-key", "KEY",
+                                     token="dummy", client=client)
+    assert calls == ["gateway.example"]

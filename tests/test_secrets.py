@@ -316,3 +316,12 @@ def test_cli_key_set_and_clear(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert cli.main(["key", "clear", "seiz"]) == 0
     assert load_secrets() == {}
+
+
+def test_broken_secrets_are_never_overwritten(tmp_path):
+    from szswap.config import ConfigError
+    path = tmp_path / "secrets.json"
+    path.write_text("{invalid")
+    with pytest.raises(ConfigError):
+        save_secret("KEY", "new", path=path)
+    assert path.read_text() == "{invalid"

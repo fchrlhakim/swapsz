@@ -18,9 +18,6 @@ const PKG_ROOT = path.resolve(__dirname, "..", "..");
 const PKG_VERSION = require(path.join(PKG_ROOT, "package.json")).version;
 const MIN_PYTHON = [3, 12];
 const MARKER_NAME = ".szswap-installed";
-const VERSION_CHECK =
-  "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)";
-
 function run(cmd, args, options) {
   return spawnSync(cmd, args, { stdio: "inherit", ...options });
 }
@@ -51,44 +48,17 @@ function venvPython(dir) {
     : path.join(base, "bin", "python");
 }
 
-function pythonCandidates() {
-  const explicit = (process.env.SZSWAP_PYTHON || "").trim();
-  if (explicit) return [[explicit, []]];
-
-  const candidates = [];
-  if (process.platform === "win32") {
-    candidates.push(["py", ["-3.13"]], ["py", ["-3.12"]]);
-    candidates.push(["python", ["-3.13"]], ["python", ["-3.12"]], ["python", []]);
-  } else {
-    candidates.push(
-      ["python3.14", []],
-      ["python3.13", []],
-      ["python3.12", []],
-      ["python3", []],
-    );
-  }
-  return candidates;
-}
-
 function findPython() {
-  for (const [cmd, prefix] of pythonCandidates()) {
-    const check = spawnSync(cmd, [...prefix, "-c", VERSION_CHECK], { stdio: "ignore" });
-    if (check.status !== 0) continue;
-    const resolved = spawnSync(
-      cmd,
-      [...prefix, "-c", "import sys; print(sys.executable)"],
-      { encoding: "utf8" },
-    );
-    return resolved.status === 0 && resolved.stdout.trim()
-      ? resolved.stdout.trim()
-      : cmd;
+  const explicit = (process.env.SZSWAP_PYTHON || "").trim();
+  const cmd = explicit || (process.platform === "win32" ? "python" : "python3");
+  const check = spawnSync(cmd, [
+    "-I", "-c",
+    "import sys; print(sys.executable); sys.exit(sys.version_info < (3, 12))",
+  ], { encoding: "utf8" });
+  if (check.error || check.status !== 0 || !check.stdout.trim()) {
+    throw new Error(`Python >= ${MIN_PYTHON.join(".")} required at '${cmd}'. Set SZSWAP_PYTHON to the interpreter path.`);
   }
-  return null;
-}
-
-function hasUv() {
-  const probe = spawnSync("uv", ["--version"], { stdio: "ignore" });
-  return probe.status === 0;
+  return check.stdout.trim();
 }
 
 function markerPath(dir) {
@@ -130,25 +100,22 @@ function venvUsable(dir) {
   const marker = readMarker(dir);
   if (!marker || marker.version !== PKG_VERSION) return false;
   if (marker.sourceHash !== sourceFingerprint()) return false;
-  const probe = spawnSync(python, ["-c", "import szswap"], { stdio: "ignore" });
+  if (process.env.SZSWAP_PYTHON && marker.python !== findPython()) return false;
+  const probe = spawnSync(python, ["-I", "-c", "import szswap.cli"], { stdio: "ignore" });
   return probe.status === 0;
 }
 
 function createVenv(dir, python) {
   fs.mkdirSync(path.dirname(dir), { recursive: true });
 
-  if (hasUv()) {
-    step("uv", ["venv", "--python", python, "--allow-existing", dir]);
-    step("uv", ["pip", "install", "--python", venvPython(dir), "--quiet", PKG_ROOT]);
-    return;
-  }
-
-  step(python, ["-m", "venv", dir]);
+  step(python, ["-I", "-m", "venv", dir]);
   step(venvPython(dir), [
+    "-I",
     "-m",
     "pip",
     "install",
     "--quiet",
+    "--upgrade",
     "--disable-pip-version-check",
     PKG_ROOT,
   ]);
@@ -163,17 +130,10 @@ function ensureVenv({ force = false } = {}) {
   if (!force && venvUsable(dir)) return venvPython(dir);
 
   const python = findPython();
-  if (!python) {
-    throw new Error(
-      `Python >= ${MIN_PYTHON.join(".")} is required but was not found on PATH. ` +
-        "Install it from https://www.python.org/downloads/ (or set SZSWAP_PYTHON) and retry.",
-    );
-  }
-
   createVenv(dir, python);
 
   // Verify before claiming success, then record the version for cheap re-checks.
-  const probe = spawnSync(venvPython(dir), ["-c", "import szswap"], { stdio: "ignore" });
+  const probe = spawnSync(venvPython(dir), ["-I", "-c", "import szswap.cli"], { stdio: "ignore" });
   if (probe.status !== 0) {
     throw new Error(
       `Python environment at '${dir}' is not usable after setup. ` +

@@ -11,6 +11,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Input, Label, Select, Static
+from rich.markup import escape
 from rich.text import Text
 
 from szswap.accounts import (
@@ -31,6 +32,7 @@ from szswap.sessions import (
     CodexSession,
     SessionError,
     list_codex_sessions,
+    project_sessions,
     resume_codex_session,
 )
 
@@ -80,7 +82,9 @@ AccountsScreen {
     background: $surface;
     padding: 0 1;
 }
-#acc-sessions-table { height: 1fr; }
+#acc-sessions-table { height: 1fr; min-height: 2; }
+#acc-session-search { height: 1; border: none; padding: 0 1; background: #121620; }
+#acc-sessions:focus-within { border: round $primary; border-title-color: $primary; }
 #acc-session-actions { height: auto; padding: 0 1; }
 #acc-session-actions Button { margin-right: 1; }
 #acc-actions { height: 3; padding: 0 2; align: left middle; }
@@ -213,11 +217,9 @@ class ResumeChoiceModal(ModalScreen[str | None]):
         with Vertical(id="acc-choice-dialog"):
             yield Static(
                 (
-                    f"This thread was created by [bold #F8FAFC]{owner}[/].\n"
-                    f"Resume it as [bold #38BDF8]{self._current_label}[/] (by UUID), or "
-                    f"switch to {owner} first?\n"
-                    "[#64748B]Codex keeps one conversation per account; resuming across "
-                    "accounts may drop account-bound state.[/]"
+                    f"Session owner  [bold #F8FAFC]{escape(owner)}[/]\n"
+                    f"Active login   [bold #38BDF8]{escape(self._current_label)}[/]\n\n"
+                    "Codex checks whether the selected login can resume this session."
                 ),
                 markup=True,
             )
@@ -269,8 +271,10 @@ class AccountsScreen(Screen[None]):
 
     DEFAULT_CSS = SCREEN_CSS
 
-    def __init__(self) -> None:
+    def __init__(self, initial_target: str = TARGET_CLAUDE) -> None:
         super().__init__()
+        self._initial_target = initial_target
+        self._available: list[CodexSession] = []
         self._records: list[AccountRecord] = []
         self._sessions: list[CodexSession] = []
         self._session_cwd = Path.cwd()
@@ -285,7 +289,7 @@ class AccountsScreen(Screen[None]):
                 yield Label("Target", classes="field-label")
                 yield Select(
                     options=TARGET_OPTIONS,
-                    value=TARGET_CLAUDE,
+                    value=self._initial_target,
                     allow_blank=False,
                     id="sel-account-target",
                 )
@@ -299,6 +303,7 @@ class AccountsScreen(Screen[None]):
             with Vertical(id="acc-main"):
                 yield DataTable(id="acc-table", zebra_stripes=True)
                 with Vertical(id="acc-sessions"):
+                    yield Input(placeholder="Filter by project, title, account or UUID", id="acc-session-search")
                     yield DataTable(id="acc-sessions-table", zebra_stripes=True)
                     with Horizontal(id="acc-session-actions"):
                         yield Button("Resume", id="btn-acc-session-resume", variant="primary", classes="chip", compact=True)
@@ -321,11 +326,14 @@ class AccountsScreen(Screen[None]):
 
         sessions = self.query_one("#acc-sessions-table", DataTable)
         sessions.cursor_type = "row"
-        sessions.add_columns("When", "Project", "Owner", "Size", "Session")
+        sessions.add_columns("Project", "Title", "Owner", "Updated", "Size", "UUID")
         self.query_one("#acc-sessions", Vertical).border_title = "Codex sessions"
 
         self._refresh()
-        table.focus()
+        if self._initial_target == TARGET_CODEX:
+            self.query_one("#acc-sessions-table", DataTable).focus()
+        else:
+            table.focus()
 
     # -- helpers ---------------------------------------------------------
 
@@ -384,17 +392,28 @@ class AccountsScreen(Screen[None]):
     # -- sessions --------------------------------------------------------
 
     def _refresh_sessions(self) -> None:
+        try:
+            self._available = list_codex_sessions(limit=None)
+            if not self._all_session_folders:
+                self._available = project_sessions(self._available, self._session_cwd)
+        except (SessionError, AccountError, OSError) as exc:
+            self._available = []
+            self._set_error(str(exc))
+        self._filter_sessions()
+
+    @on(Input.Changed, "#acc-session-search")
+    def _filter_sessions(self) -> None:
+        if self._target() != TARGET_CODEX:
+            return
+        previous = self._selected_session()
+        query = self.query_one("#acc-session-search", Input).value
+        self._sessions = [s for s in self._available if s.matches(query)]
         table = self.query_one("#acc-sessions-table", DataTable)
         table.clear(columns=False)
-        try:
-            self._sessions = list_codex_sessions(
-                cwd=None if self._all_session_folders else self._session_cwd
-            )
-        except SessionError as exc:  # pragma: no cover - defensive
-            self._sessions = []
-            self._set_error(str(exc))
-
-        for session in self._sessions:
+        selected_row = 0
+        for row, session in enumerate(self._sessions):
+            if previous and previous.uuid == session.uuid:
+                selected_row = row
             when = datetime.fromtimestamp(session.updated_at).strftime("%m-%d %H:%M")
             owner = session.owner_label or (
                 f"other {session.creator_account_id[:8]}" if session.creator_account_id else "unknown"
@@ -403,24 +422,37 @@ class AccountsScreen(Screen[None]):
             if session.owner_active:
                 owner_text.append(" *", style="#4ADE80")
             table.add_row(
-                Text(when, style="#94A3B8"),
                 Text(session.project, style="#F8FAFC"),
+                Text(session.title[:36] or "Untitled", style="#CBD5E1"),
                 owner_text,
+                Text(when, style="#94A3B8"),
                 Text(f"{session.size // 1024}K", style="#64748B"),
                 Text(session.uuid, style="#A78BFA"),
                 key=session.uuid,
             )
         if self._sessions:
-            table.move_cursor(row=0)
+            table.move_cursor(row=selected_row)
 
         panel = self.query_one("#acc-sessions", Vertical)
-        scope = "all folders" if self._all_session_folders else "this folder"
+        scope = "all folders" if self._all_session_folders else "this project"
+        panel.border_subtitle = f"{len(self._sessions)} of {len(self._available)}"
         panel.border_title = f"Codex sessions \u00b7 {scope}"
         self.query_one("#btn-acc-session-folders", Button).label = (
-            "This folder" if self._all_session_folders else "All folders"
+            "This project" if self._all_session_folders else "All folders"
         )
         self.query_one("#btn-acc-session-resume", Button).disabled = not self._sessions
-        self.query_one("#btn-acc-session-switch", Button).disabled = not self._sessions
+        self._sync_switch_button()
+
+    @on(DataTable.RowHighlighted, "#acc-sessions-table")
+    def _sync_switch_button(self) -> None:
+        selected = self._selected_session()
+        self.query_one("#btn-acc-session-switch", Button).disabled = (
+            selected is None or not selected.owner_account_id or selected.owner_active
+        )
+
+    @on(Input.Submitted, "#acc-session-search")
+    def _focus_results(self) -> None:
+        self.query_one("#acc-sessions-table", DataTable).focus()
 
     def _selected_session(self) -> CodexSession | None:
         table = self.query_one("#acc-sessions-table", DataTable)
@@ -444,12 +476,14 @@ class AccountsScreen(Screen[None]):
         )
         try:
             if getattr(self.app, "is_headless", False):
-                resume_codex_session(session)
+                code = resume_codex_session(session)
             else:
                 with self.app.suspend():
                     print(notice)
-                    resume_codex_session(session)
-        except (SessionError, OSError) as exc:
+                    code = resume_codex_session(session)
+            if code:
+                raise SessionError(f"Codex exited with status {code}.")
+        except (SessionError, OSError, SuspendNotSupported) as exc:
             self._set_error(f"Resume failed: {exc}")
             self.notify(f"Resume failed: {exc}", severity="error")
             return
@@ -468,12 +502,7 @@ class AccountsScreen(Screen[None]):
             self.notify("Select a session first.", severity="warning")
             return
 
-        if session.owner_active or not session.owner_account_id:
-            if not session.owner_active and session.creator_account_id:
-                self.notify(
-                    "Owner is not a saved account; resuming with the current login.",
-                    severity="warning",
-                )
+        if session.owner_active:
             self._run_session(session)
             return
 

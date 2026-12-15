@@ -156,3 +156,74 @@ def test_cli_sessions_lists_uuids(
     output = capsys.readouterr().out
     assert UUID_WORK in output
     assert "seeizsolvers" in output or Path.cwd().name in output
+
+
+def test_resume_selects_from_nearest_project(env, monkeypatch, capsys):
+    from szswap import cli
+    import sys
+
+    project = env["tmp"] / "workspace"
+    child = project / "src"
+    child.mkdir(parents=True)
+    monkeypatch.chdir(child)
+    _write_session(env["home"], UUID_WORK, str(project), "other", 1000)
+    _write_session(env["home"], UUID_WORK1, str(project), "active", 2000)
+    (env["home"] / "session_index.jsonl").write_text(
+        "invalid\n" + json.dumps({"id": UUID_WORK, "thread_name": "Original"})
+    )
+    labels = sessions.get_szswap_dir() / "session-labels.json"
+    labels.parent.mkdir(exist_ok=True)
+    labels.write_text(json.dumps({UUID_WORK: "Local label"}))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    seen = []
+    monkeypatch.setattr(cli, "resume_codex_session", lambda item: seen.append(item.uuid) or 7)
+    monkeypatch.setattr("builtins.input", lambda _: "2")
+    assert main(["resume"]) == 7
+    assert "Local label" in capsys.readouterr().out
+    assert main(["resume", "workspace", "-l"]) == 0
+    assert main(["resume", "-al"]) == 0
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    assert main(["resume", str(project)]) == 0
+    monkeypatch.setattr("builtins.input", lambda _: "0")
+    assert main(["resume"]) == 1
+    assert seen == [UUID_WORK]
+
+
+def test_project_filter_before_limit(env, capsys):
+    _write_session(env["home"], UUID_WORK, "/old/target", None, 100)
+    for n in range(6):
+        _write_session(env["home"], f"01a26f{n:02d}-aaaa-bbbb-cccc-dddddddddddd",
+                       "/new/other", None, 200 + n)
+    assert list_codex_sessions(cwd="/old/target", limit=1)[0].uuid == UUID_WORK
+    assert main(["resume", "target", "-l"]) == 0
+    output = capsys.readouterr().out
+    assert "/old/target" in output and "/new/other" not in output
+    assert main(["resume", "target", "--all"]) == 1
+
+
+def test_never_resume_in_an_unrelated_folder(env, monkeypatch):
+    _write_session(env["home"], UUID_WORK, str(env["tmp"] / "removed"), None, 100)
+    monkeypatch.setattr(sessions.shutil, "which", lambda name: "/usr/bin/codex")
+    monkeypatch.setattr(sessions.subprocess, "run", lambda *a, **kw: pytest.fail("unexpected launch"))
+    with pytest.raises(SessionError, match="folder"):
+        resume_codex_session(list_codex_sessions()[0])
+
+
+def test_cli_search_title_and_project(env, capsys):
+    _write_session(env["home"], UUID_WORK, PROJECT, None, 100)
+    _write_session(env["home"], UUID_WORK1, "/other", None, 101)
+    (env["home"] / "session_index.jsonl").write_text(
+        json.dumps({"id": UUID_WORK, "thread_name": "Database"})
+    )
+    assert main(["resume", "-al", "-s", "seeiz DATABASE"]) == 0
+    out = capsys.readouterr().out
+    assert "Database" in out and "/other" not in out
+
+
+def test_hides_metadata_only_rollout_without_deleting(env):
+    path = _write_session(env["home"], UUID_WORK, PROJECT, None, 100)
+    header = path.read_text().splitlines()[0] + "\n"
+    path.write_text(header)
+    assert list_codex_sessions() == []
+    assert path.read_text() == header

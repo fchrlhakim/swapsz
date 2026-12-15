@@ -16,8 +16,10 @@ from szswap import cli
 from szswap.catalog import get_claude_model_rows
 from szswap.config import (
     AppConfig,
+    ConfigError,
     ProviderConfig,
     load_config,
+    load_secrets,
     save_config,
 )
 from szswap.engine import (
@@ -28,11 +30,6 @@ from szswap.engine import (
     restore_anthropic,
 )
 from szswap.tui import ConfirmReplaceProviderModal, SzSwapApp
-
-
-@pytest.fixture(autouse=True)
-def _disable_winreg_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("szswap.config._resolve_windows_registry_env", lambda _name: None)
 
 
 def _write_provider_config(path: Path, provider: ProviderConfig) -> None:
@@ -125,46 +122,25 @@ def test_cli_version_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsy
 
 
 # ---------------------------------------------------------------------------
-# Config: tolerate broken entries, round-trip extra Claude slots
-# ---------------------------------------------------------------------------
+# Config validation
 
 
-def test_load_config_skips_invalid_provider_entries(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    cfg_path = tmp_path / "config.toml"
-    cfg_path.write_text(
-        "\n".join(
-            [
-                "schema_version = 1",
-                "default_provider = 'broken'",
-                "",
-                "[providers.good]",
-                "id = 'good'",
-                "base_url = 'https://good.example.com'",
-                "auth_env = 'GOOD_KEY'",
-                "",
-                "[providers.broken]",
-                "id = 'broken'",
-                "base_url = ''",
-                "auth_env = 'BROKEN_KEY'",
-                "",
-                "[providers.mismatch]",
-                "id = 'real-id'",
-                "base_url = 'https://mismatch.example.com'",
-                "auth_env = 'MISMATCH_KEY'",
-                "",
-            ]
-        ),
-        encoding="utf-8",
-    )
-
-    cfg = load_config(path=cfg_path)
-    assert set(cfg.providers) == {"good"}
-    assert cfg.default_provider == ""
-    stderr = capsys.readouterr().err
-    assert "skipping invalid provider 'broken'" in stderr
-    assert "skipping provider 'mismatch'" in stderr
+@pytest.mark.parametrize("invalid", [
+    "base_url = ''",
+    "id = 'different'",
+    "cached_models = 'invalid'",
+    "unknown = true",
+])
+def test_invalid_provider_keeps_original_file(tmp_path, invalid):
+    path = tmp_path / "config.toml"
+    raw = "[providers.good]\ntarget='claude'\nbase_url='https://good.example'\n"
+    raw += "[providers.broken]\ntarget='codex'\n"
+    if not invalid.startswith("base_url"):
+        raw += "base_url='https://example.org'\n"
+    path.write_text(raw + invalid)
+    with pytest.raises(ConfigError, match="broken"):
+        load_config(path)
+    assert path.read_text() == raw + invalid
 
 
 def test_config_roundtrips_extra_claude_model_slots(tmp_path: Path) -> None:
@@ -382,6 +358,7 @@ async def test_add_existing_provider_id_requires_confirmation(
         screen = app.screen
         screen.query_one("#inp-id", Input).value = "mygw"
         screen.query_one("#inp-name", Input).value = "Replacement"
+        screen.query_one("#inp-api-key", Input).value = "replacement-key"
         screen.query_one("#inp-url", Input).value = "https://new.example.com"
         screen.query_one("#inp-auth-env", Input).value = "MY_GW_KEY"
         await pilot.pause()
@@ -399,6 +376,8 @@ async def test_add_existing_provider_id_requires_confirmation(
         await pilot.pause()
         assert load_config().providers["mygw"].base_url == "https://old.example.com"
 
+        assert load_secrets() == {}
+
         # Confirming overwrites it.
         await _fill_and_save(pilot)
         assert isinstance(app.screen, ConfirmReplaceProviderModal)
@@ -406,5 +385,25 @@ async def test_add_existing_provider_id_requires_confirmation(
         await pilot.pause()
 
     saved = load_config().providers["mygw"]
+    assert load_secrets()["MY_GW_KEY"] == "replacement-key"
     assert saved.display_name == "Replacement"
     assert saved.base_url == "https://new.example.com"
+
+
+@pytest.mark.parametrize("state", [None, "{broken", '{"version":1,"hotswap":{"a":{}}}'])
+def test_restore_requires_valid_snapshot(tmp_path, state):
+    settings = tmp_path / "settings.json"
+    original = '{"env":{"ANTHROPIC_BASE_URL":"https://mine.example"}}'
+    settings.write_text(original)
+    if state is not None:
+        (tmp_path / "state.json").write_text(state)
+    with pytest.raises(EngineError):
+        restore_anthropic(claude_dir=tmp_path, szswap_dir=tmp_path)
+    assert settings.read_text() == original
+
+
+def test_no_implicit_provider_target(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text("[providers.demo]\nbase_url='https://demo.example'")
+    with pytest.raises(ConfigError, match="target"):
+        load_config(path)
