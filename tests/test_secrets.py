@@ -29,9 +29,10 @@ from szswap.config import (
     save_config,
     save_secret,
 )
-from szswap.engine import apply_hotswap, build_launch_spec, restore_anthropic
+from szswap.claudecode.hotswap import apply_hotswap, restore_anthropic
+from szswap.claudecode.provider import build_launch_spec
 from szswap.fetcher import FetchResult, fetch_models_async
-from szswap.tui import SzSwapApp
+from szswap.ui.app import SzSwapApp
 
 TEST_KEY = "ah-test-key-0123456789abcdef"
 
@@ -124,10 +125,10 @@ def test_mode_a_uses_stored_secret_without_writing_it(
 ) -> None:
     monkeypatch.delenv("SZ_API_KEY", raising=False)
     monkeypatch.setattr("szswap.config.get_secrets_path", lambda: tmp_path / "secrets.json")
-    monkeypatch.setattr("szswap.engine.get_szswap_dir", lambda: tmp_path / "szswap")
-    monkeypatch.setattr("szswap.engine.get_claude_dir", lambda: tmp_path / "claude")
+    monkeypatch.setattr("szswap.claudecode.provider.get_szswap_dir", lambda: tmp_path / "szswap")
+    monkeypatch.setattr("szswap.claudecode.provider.get_claude_dir", lambda: tmp_path / "claude")
     monkeypatch.setattr(
-        "szswap.engine._resolve_claude_executable", lambda: "/usr/bin/claude"
+        "szswap.claudecode.provider._resolve_claude_executable", lambda: "/usr/bin/claude"
     )
     (tmp_path / "claude").mkdir()
     save_secret("SZ_API_KEY", TEST_KEY, path=tmp_path / "secrets.json")

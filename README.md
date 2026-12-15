@@ -8,9 +8,8 @@ Manage providers, accounts and local Codex sessions from one terminal.
   per target; isolated launches.
 - **Accounts (Claude Code, Codex & Antigravity)** — save several subscription
   logins and switch between them without logging out.
-- **Codex sessions** — with the Codex target selected, the
-  Accounts screen lists local rollouts (including other accounts') and resumes
-  any of them by UUID.
+- **Codex sessions** — press `s` to search local conversations across
+  projects and accounts. Select a row to resume without typing a UUID.
 
 | What you need | Works with | Section |
 | --- | --- | --- |
@@ -51,8 +50,8 @@ plain CLI; nothing requires hand-editing `~/.claude/settings.json` or
   Antigravity (macOS Keychain).
 - Refuses to switch away from a login that was never saved; syncs refreshed
   tokens back into the outgoing slot before switching.
-- Warns about shell variables and Codex's background daemon that would keep the
-  old account.
+- Stops the shared Codex daemon when changing accounts and warns about shell
+  variables that can override a login.
 
 **Sessions — Codex**
 
@@ -147,11 +146,14 @@ Run `szswap`. The landing screen asks which mode you want:
 - **Codex Sessions** — search local projects and continue a conversation.
 
 `p` / `a` / `s` jump straight to a mode, `Esc` on the provider dashboard returns to the
-menu, and `szswap ui --mode providers|accounts` skips the menu.
+menu, and `szswap ui --mode providers|accounts|sessions` skips the menu.
+
+In Accounts, press `1` for Claude Code, `2` for Codex or `3` for Antigravity.
+On the provider dashboard, press `n` to create a provider.
 
 ### Claude Code, through a gateway
 
-1. Open **Providers & Mapping** → **+ Add Provider**.
+1. Open **Providers & Mapping** → **+ New**.
 2. Fill the base URL and paste the key into **API Key** (or leave it empty and
    export `SZ_API_KEY` in your shell).
 3. Pick a **Permission Mode** if you don't want to retype
@@ -168,8 +170,7 @@ szswap use off                  # restore the previous settings
 
 ```bash
 szswap account login codex work   # sign in; the current login is untouched
-szswap account use codex work     # copy the snapshot into ~/.codex/auth.json
-codex app-server daemon stop      # Codex caches the old login in its daemon
+szswap account use codex work     # stop daemon and switch login
 codex                             # or: codex --no-daemon
 ```
 
@@ -195,7 +196,7 @@ szswap account use antigravity work            # quit/reopen Antigravity.app
 szswap run agw --dir ~/project   # launches Antigravity.app with gateway env
 ```
 
-In the TUI both are under **Accounts** (or press `s` on the provider dashboard).
+In the TUI both are under **Accounts** (or press `a` on the provider dashboard).
 
 ## CLI Commands
 
@@ -203,7 +204,7 @@ In the TUI both are under **Accounts** (or press `s` on the provider dashboard).
 
 | Command | Applies to | Description |
 | --- | --- | --- |
-| `szswap` / `szswap ui [--mode home\|providers\|accounts]` | all | Launch the TUI, optionally skipping the mode menu |
+| `szswap` / `szswap ui [--mode home\|providers\|accounts\|sessions]` | all | Launch the TUI, optionally skipping the mode menu |
 | `szswap resume [PROJECT] [-a] [-l] [-s QUERY]` | Codex | Pick a session by number with the current login |
 | `szswap sessions [--all] [--limit N]` | Codex | List Codex rollouts with owner account and UUID (`--all` = every folder) |
 | `szswap --version` | — | Print the version (useful after an update) |
@@ -250,7 +251,7 @@ wire_api = "responses"
 szswap generates that file inside its own profile and never edits
 `~/.codex/config.toml` or `~/.codex/auth.json`.
 
-1. Providers → **+ Add Provider** → **Target: Codex**
+1. Providers → **+ New** → **Target: Codex**
 2. Base URL = router root. It must expose the OpenAI **Responses** API —
    `wire_api = "responses"` is the only value Codex supports.
 3. Paste the key, **Fetch Models**, set the **Default Codex Model** (the model id
@@ -319,7 +320,7 @@ This is the only Antigravity provider mode; the old `agy` CLI target is gone.
 | `AGY_LLM_GATEWAY_MODELS` | default model + fetched/mapped models |
 | `AGY_LLM_GATEWAY_HEADERS` | optional custom headers |
 
-1. Providers → **+ Add Provider** → **Target: Antigravity**
+1. Providers → **+ New** → **Target: Antigravity**
 2. Enter the gateway origin and key, then select the **Wire Protocol**.
 3. Choose **Fetch Models** and set the **Default App Model**.
 4. The right-hand table lists the built-in Antigravity models (Gemini 4 Neon,
@@ -364,7 +365,7 @@ szswap account list claude
 szswap account use claude personal
 ```
 
-In the TUI, choose **Accounts** on the start menu (or press **`s`** on the
+In the TUI, choose **Accounts** on the start menu (or press **`a`** on the
 provider dashboard), pick the target, then:
 
 - **Add Current Login** (`c`) — save the login that is active now;
@@ -385,15 +386,11 @@ The `*` in `szswap account list` marks the login that is active right now.
   deleted. Headless: `szswap account login codex work --device-auth`.
 - **Switching** writes the snapshot to `auth.json` atomically with mode `0600`.
   `config.toml`, sessions, skills and history are shared; only the login changes.
-- **Codex caches the login in its shared background server.** After a switch,
-  stop it or bypass it:
-
-  ```bash
-  codex app-server daemon stop
-  codex                # or: codex --no-daemon
-  ```
-
-  szswap warns automatically when the daemon is running.
+- **Finish active work before switching.** CLI Use, TUI Use and Switch & Resume
+  run `codex app-server daemon stop` for the selected Codex home before writing
+  the new login. This can disconnect clients using that daemon. If shutdown
+  fails, the switch stops before replacing the credentials. Selecting the
+  active account leaves the daemon running. Reopen existing clients after a switch.
 - Shell variables (`OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`,
   `OPENAI_ACCESS_TOKEN`) can override the switched login; szswap warns if any are
   set.
@@ -433,14 +430,14 @@ The `*` in `szswap account list` marks the login that is active right now.
 
 ### Sessions (Codex)
 
-Press `s` on the home screen or select Codex in **Accounts**. Type in the
+Press `s` on the home screen or run `szswap ui --mode sessions`. Press `/` in the session list to focus the
 search field to filter by project path, title, saved account or UUID. Words
 match together, ignoring case. Press Enter to focus results.
 
 - **Resume** (`Enter` on a row) runs `codex --no-daemon resume <uuid>` in the
   session's original folder with the login that is active now.
 - **Switch & Resume** switches to the account that owns the session first.
-- **All folders** toggles between the current directory and every directory.
+- **Ctrl+F** switches between all folders (default) and this project. **Ctrl+R** refreshes the list.
 
 If the session belongs to another saved account, szswap asks whether to resume
 here (cross-account, by UUID) or switch first. If the owner is unavailable,
@@ -487,8 +484,7 @@ Snapshots (`account.json` + `credentials`) and the account directories are mode
   tokens that Claude Code / Codex refreshed in place.
 - Capturing the same identity again refreshes that slot instead of creating a
   duplicate.
-- Signs of an override (shell variables, Codex daemon) are reported after a
-  switch.
+- Shell variable overrides are reported after a switch.
 
 No usage/quota tracking or automatic switching is included; szswap captures,
 lists, and swaps logins only.
@@ -589,7 +585,7 @@ default_provider = "mygw"
 share_projects_history = true
 
 # Optional: extra Claude model IDs always shown in the override matrix,
-# on top of the built-in model slots (see src/szswap/catalog.py).
+# on top of the built-in model slots (see src/szswap/claudecode/catalog.py).
 claude_model_slots = ["claude-opus-5-5", "claude-sonnet-5-5"]
 
 [providers.mygw]

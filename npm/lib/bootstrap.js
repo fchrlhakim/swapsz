@@ -83,14 +83,20 @@ function sourceFingerprint() {
   const pyproject = path.join(PKG_ROOT, "pyproject.toml");
   if (fs.existsSync(pyproject)) digest.update(fs.readFileSync(pyproject));
   const srcDir = path.join(PKG_ROOT, "src", "szswap");
-  const files = fs
-    .readdirSync(srcDir)
-    .filter((name) => name.endsWith(".py"))
-    .sort();
-  for (const name of files) {
-    digest.update(name);
-    digest.update(fs.readFileSync(path.join(srcDir, name)));
+  function hashDirectory(directory, prefix) {
+    const entries = fs.readdirSync(directory, { withFileTypes: true });
+    entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    for (const entry of entries) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        hashDirectory(file, prefix + entry.name + "/");
+      } else if (entry.isFile() && entry.name.endsWith(".py")) {
+        digest.update(prefix + entry.name);
+        digest.update(fs.readFileSync(file));
+      }
+    }
   }
+  hashDirectory(srcDir, "");
   return digest.digest("hex");
 }
 
@@ -100,14 +106,12 @@ function venvUsable(dir) {
   const marker = readMarker(dir);
   if (!marker || marker.version !== PKG_VERSION) return false;
   if (marker.sourceHash !== sourceFingerprint()) return false;
-  if (process.env.SZSWAP_PYTHON && marker.python !== findPython()) return false;
-  const probe = spawnSync(python, ["-I", "-c", "import szswap.cli"], { stdio: "ignore" });
+  if (marker.python !== findPython()) return false;
+  const probe = spawnSync(python, ["-I", "-c", "import pip, szswap.cli"], { stdio: "ignore" });
   return probe.status === 0;
 }
 
 function createVenv(dir, python) {
-  fs.mkdirSync(path.dirname(dir), { recursive: true });
-
   step(python, ["-I", "-m", "venv", dir]);
   step(venvPython(dir), [
     "-I",
@@ -130,31 +134,37 @@ function ensureVenv({ force = false } = {}) {
   if (!force && venvUsable(dir)) return venvPython(dir);
 
   const python = findPython();
-  createVenv(dir, python);
-
-  // Verify before claiming success, then record the version for cheap re-checks.
-  const probe = spawnSync(venvPython(dir), ["-I", "-c", "import szswap.cli"], { stdio: "ignore" });
-  if (probe.status !== 0) {
-    throw new Error(
-      `Python environment at '${dir}' is not usable after setup. ` +
-        "Remove it and retry, or install with 'pipx install .' / 'uv tool install .'.",
-    );
+  // Venv launchers contain absolute paths. Build at the final location, never
+  // over a previous interpreter's symlinks, and restore the old venv on failure.
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  let backup;
+  if (fs.existsSync(dir)) {
+    if (!fs.lstatSync(dir).isDirectory() || !fs.existsSync(path.join(dir, "pyvenv.cfg")) ||
+        !fs.existsSync(markerPath(dir))) {
+      throw new Error(`Refusing to replace an unmanaged directory: ${dir}. Set SZSWAP_VENV to a new path.`);
+    }
+    backup = dir + ".backup-" + crypto.randomUUID();
+    fs.renameSync(dir, backup);
   }
-
-  fs.writeFileSync(
-    markerPath(dir),
-    `${JSON.stringify(
-      {
-        version: PKG_VERSION,
-        sourceHash: sourceFingerprint(),
-        python,
-        installedAt: new Date().toISOString(),
-      },
-      null,
-      2,
-    )}\n`,
-    { mode: 0o600 },
-  );
+  let created = false;
+  try {
+    fs.mkdirSync(dir, { mode: 0o700 });
+    created = true;
+    createVenv(dir, python);
+    step(venvPython(dir), ["-I", "-c", "import pip, szswap.cli"]);
+    const marker = {
+      version: PKG_VERSION,
+      sourceHash: sourceFingerprint(),
+      python,
+      installedAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(markerPath(dir), JSON.stringify(marker, null, 2) + "\n", { mode: 0o600 });
+  } catch (err) {
+    if (created) fs.rmSync(dir, { recursive: true, force: true });
+    if (backup && !fs.existsSync(dir)) fs.renameSync(backup, dir);
+    throw err;
+  }
+  if (backup) fs.rmSync(backup, { recursive: true, force: true });
   return venvPython(dir);
 }
 

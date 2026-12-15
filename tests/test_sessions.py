@@ -9,10 +9,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from szswap import accounts, sessions
+from szswap.codex import sessions
 from szswap.accounts import capture_account
 from szswap.cli import main
-from szswap.sessions import SessionError, list_codex_sessions, resume_codex_session
+from szswap.codex.sessions import SessionError, list_codex_sessions, resume_codex_session
 
 
 def _jwt(claims: dict) -> str:

@@ -205,7 +205,7 @@ class AppConfig:
     share_projects_history: bool = True
     providers: dict[str, ProviderConfig] = field(default_factory=dict)
     # Extra Claude model IDs always offered in the override matrix, on top of
-    # the built-in catalog (see szswap.catalog).
+    # the built-in catalog (see szswap.claudecode.catalog).
     claude_model_slots: list[str] = field(default_factory=list)
 
 

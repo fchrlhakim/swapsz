@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from szswap.antigravity import auth as antigravity
+
 import json
 import subprocess
 from pathlib import Path
@@ -9,10 +11,13 @@ from pathlib import Path
 import httpx
 import pytest
 
-from szswap import accounts, cli, engine
-from szswap.accounts import AccountError, activate_account, capture_account, list_accounts
+from szswap import accounts, cli
+from szswap.antigravity import provider as engine
+from szswap.accounts import activate_account, capture_account, list_accounts
+from szswap.identity import AccountError
 from szswap.config import AppConfig, ConfigError, ProviderConfig, load_config, save_config
-from szswap.engine import EngineError, build_antigravity_launch_spec
+from szswap.antigravity.provider import build_antigravity_launch_spec
+from szswap.runtime import EngineError
 from szswap.fetcher import FetchError, FetchResult, fetch_gemini_models_async
 
 TOKEN = "gateway-key-secret"
@@ -42,7 +47,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     monkeypatch.setenv("AGW_KEY", TOKEN)
     monkeypatch.setattr(engine, "antigravity_running", lambda: False)
     monkeypatch.setattr(
-        accounts, "_antigravity_app_storage_path", lambda: tmp_path / "app_storage.json"
+        antigravity, "_antigravity_app_storage_path", lambda: tmp_path / "app_storage.json"
     )
     return {"tmp": tmp_path}
 
@@ -187,10 +192,10 @@ async def test_gemini_never_retries_with_other_protocol() -> None:
 
 def test_account_switch(env: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     current = {"blob": "work-token"}
-    monkeypatch.setattr(accounts, "_use_keychain", lambda: True)
-    monkeypatch.setattr(accounts, "_antigravity_credentials_read", lambda: current["blob"])
+    monkeypatch.setattr(antigravity, "_use_keychain", lambda: True)
+    monkeypatch.setattr(antigravity, "_antigravity_credentials_read", lambda: current["blob"])
     monkeypatch.setattr(
-        accounts, "_antigravity_credentials_write", lambda value: current.update(blob=value)
+        antigravity, "_antigravity_credentials_write", lambda value: current.update(blob=value)
     )
 
     work = capture_account("antigravity", "work")
@@ -205,10 +210,10 @@ def test_account_switch(env: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -
 
 def test_switch_refuses_unsaved(env: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     current = {"blob": "work-token"}
-    monkeypatch.setattr(accounts, "_use_keychain", lambda: True)
-    monkeypatch.setattr(accounts, "_antigravity_credentials_read", lambda: current["blob"])
+    monkeypatch.setattr(antigravity, "_use_keychain", lambda: True)
+    monkeypatch.setattr(antigravity, "_antigravity_credentials_read", lambda: current["blob"])
     monkeypatch.setattr(
-        accounts, "_antigravity_credentials_write", lambda value: current.update(blob=value)
+        antigravity, "_antigravity_credentials_write", lambda value: current.update(blob=value)
     )
     capture_account("antigravity", "work")
     current["blob"] = "stranger-token"
@@ -222,14 +227,14 @@ def test_login_uses_browser_command(
     env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[list[str]] = []
-    monkeypatch.setattr(accounts, "_use_keychain", lambda: True)
-    monkeypatch.setattr(accounts, "_resolve_binary", lambda *names: "/usr/local/bin/agy")
+    monkeypatch.setattr(antigravity, "_use_keychain", lambda: True)
+    monkeypatch.setattr(antigravity, "_resolve_binary", lambda *names: "/usr/local/bin/agy")
     monkeypatch.setattr(
-        accounts.subprocess,
+        subprocess,
         "run",
         lambda cmd, **kwargs: seen.append(list(cmd)) or subprocess.CompletedProcess(cmd, 0),
     )
-    monkeypatch.setattr(accounts, "_antigravity_credentials_read", lambda: "new-token")
+    monkeypatch.setattr(antigravity, "_antigravity_credentials_read", lambda: "new-token")
 
     record = accounts.login_capture("antigravity", "work")
     assert seen == [["/usr/local/bin/agy", "login"]]
@@ -243,11 +248,11 @@ def test_email_hint_and_running_warning(
     storage.write_text(
         json.dumps({"agy.onboarding.lastLoginUsername": "me@example.com"}), encoding="utf-8"
     )
-    assert accounts._antigravity_email_hint() == "me@example.com"
+    assert antigravity._antigravity_email_hint() == "me@example.com"
 
-    for name in accounts._ANTIGRAVITY_OVERRIDE_ENV:
+    for name in antigravity.OVERRIDE_ENV:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(accounts, "antigravity_running", lambda: True)
+    monkeypatch.setattr(antigravity, "antigravity_running", lambda: True)
     warnings = accounts.activation_warnings("antigravity")
     assert warnings and "Antigravity.app" in warnings[0]
 
@@ -257,8 +262,8 @@ async def test_editor_uses_app_fields(
 ) -> None:
     from textual.widgets import DataTable, Input, Select
 
-    from szswap import tui as tui_module
-    from szswap.tui import SzSwapApp
+    from szswap.ui import editor as tui_module
+    from szswap.ui.app import SzSwapApp
 
     async def fake_fetch(base_url, token, timeout=15.0, client=None):  # type: ignore[no-untyped-def]
         return FetchResult(models=["gw-a", "gw-b"], endpoint_used=base_url, status_code=200)
@@ -341,10 +346,10 @@ def test_run_antigravity_uses_the_spec(
 def test_login_reports_ineligible_account(
     env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(accounts, "_use_keychain", lambda: True)
-    monkeypatch.setattr(accounts, "_resolve_binary", lambda *names: "/usr/local/bin/agy")
+    monkeypatch.setattr(antigravity, "_use_keychain", lambda: True)
+    monkeypatch.setattr(antigravity, "_resolve_binary", lambda *names: "/usr/local/bin/agy")
     monkeypatch.setattr(
-        accounts.subprocess,
+        subprocess,
         "run",
         lambda cmd, **kwargs: subprocess.CompletedProcess(
             cmd,
@@ -369,15 +374,15 @@ def test_login_reports_ineligible_account(
 def test_login_success_is_captured(
     env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(accounts, "_use_keychain", lambda: True)
-    monkeypatch.setattr(accounts, "_resolve_binary", lambda *names: "/usr/local/bin/agy")
+    monkeypatch.setattr(antigravity, "_use_keychain", lambda: True)
+    monkeypatch.setattr(antigravity, "_resolve_binary", lambda *names: "/usr/local/bin/agy")
     monkeypatch.setattr(
-        accounts.subprocess,
+        subprocess,
         "run",
         lambda cmd, **kwargs: subprocess.CompletedProcess(
             cmd, 0, stdout="Sign-in complete. You can close this tab.\n", stderr=""
         ),
     )
-    monkeypatch.setattr(accounts, "_antigravity_credentials_read", lambda: "new-blob")
+    monkeypatch.setattr(antigravity, "_antigravity_credentials_read", lambda: "new-blob")
     record = accounts.login_capture("antigravity", "work")
     assert record.identity.startswith("blob:")

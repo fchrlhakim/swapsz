@@ -52,7 +52,7 @@ def test_npm_wrapper_files_exist() -> None:
 
 
 def test_npm_tarball_never_ships_pycache() -> None:
-    """`files` uses an explicit ``src/szswap/*.py`` glob for this reason."""
+    """`files` uses an explicit ``src/szswap/**/*.py`` glob for this reason."""
     files = _package_json()["files"]
-    assert "src/szswap/*.py" in files
+    assert "src/szswap/**/*.py" in files
     assert "src/szswap" not in files

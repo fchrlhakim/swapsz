@@ -13,10 +13,12 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
 from textual.widgets import ListItem, ListView, Static
 
-from szswap.accounts import TARGET_CLAUDE, TARGET_CODEX, TARGET_LABELS, active_account
-from szswap.accounts_tui import AccountsScreen
+from szswap.accounts import active_account
+from szswap.identity import TARGET_CLAUDE, TARGET_CODEX, TARGET_LABELS
+from szswap.ui.accounts import AccountsScreen
+from szswap.ui.sessions import SessionsScreen
 from szswap.config import AppConfig
-from szswap.engine import get_status
+from szswap.claudecode.settings import get_status
 
 
 @dataclass(frozen=True)
@@ -47,7 +49,7 @@ class _ModeItem(ListItem):
         self.mode = mode
         super().__init__(
             Static(
-                f"[bold #F8FAFC]{title}[/]\n[#94A3B8]{escape(detail)}[/]",
+                f"[bold #60A5FA]{mode[0].upper()}[/]   [bold #F8FAFC]{title}[/]\n    [#A8B7CB]{escape(detail)}[/]",
                 markup=True,
             )
         )
@@ -65,6 +67,7 @@ class HomeScreen(Screen[None]):
 
     DEFAULT_CSS = """
     HomeScreen {
+        align-horizontal: center;
         background: $background;
         color: $foreground;
     }
@@ -80,6 +83,7 @@ class HomeScreen(Screen[None]):
     #home-body {
         height: 1fr;
         padding: 1 3;
+        max-width: 106;
     }
     #home-list { height: 1fr; background: transparent; border: none; padding: 0; }
     #home-list:focus { background-tint: transparent; }
@@ -115,7 +119,8 @@ class HomeScreen(Screen[None]):
             hotswap = "Hot-Swap OFF (Anthropic Direct)"
         else:
             hotswap = f"Hot-Swap ON ({status.matched_provider_id or 'custom'})"
-        providers = f"{len(self._config.providers)} provider(s) · {hotswap}"
+        count = len(self._config.providers)
+        providers = f"{count} provider{'s' if count != 1 else ''} · {hotswap}"
 
         parts: list[str] = []
         for target in (TARGET_CLAUDE, TARGET_CODEX):
@@ -144,7 +149,7 @@ class HomeScreen(Screen[None]):
         list_view.append(
             _ModeItem("accounts", "Accounts", summary.accounts)
         )
-        list_view.append(_ModeItem("sessions", "Codex Sessions", "Search projects and resume with your current login"))
+        list_view.append(_ModeItem("sessions", "Codex Sessions", "Find a conversation by project, title or owner"))
         list_view.index = highlighted if highlighted is not None else 0
 
     # -- lifecycle -------------------------------------------------------
@@ -153,14 +158,14 @@ class HomeScreen(Screen[None]):
         with Horizontal(id="home-header"):
             yield Static("[bold #60A5FA]szSwap[/]", id="home-brand", markup=True)
             yield Static(
-                "Providers · account switching for Claude Code, Codex, Antigravity",
+                "Claude Code    /    Codex    /    Antigravity",
                 id="home-sub",
                 markup=False,
             )
         with Vertical(id="home-body"):
             yield ListView(id="home-list")
             yield Static(
-                "↑/↓ choose · Enter open · p providers · a accounts · s sessions · q quit",
+                "↑ ↓ Select   Enter Open   P Providers   A Accounts   S Sessions   Q Quit",
                 id="home-hint",
                 markup=False,
             )
@@ -204,7 +209,7 @@ class HomeScreen(Screen[None]):
         self.dismiss(None)
 
     def action_sessions(self) -> None:
-        self.app.push_screen(AccountsScreen(initial_target=TARGET_CODEX), self._after_accounts)
+        self.app.push_screen(SessionsScreen(), self._after_accounts)
 
     def action_accounts(self) -> None:
         self._open_accounts()

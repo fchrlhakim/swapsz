@@ -10,7 +10,7 @@ from textual.widgets import Input, OptionList, Static
 
 from szswap.config import AppConfig, ProviderConfig, get_config_path, load_config, save_config
 from szswap.fetcher import FetchResult
-from szswap.tui import SzSwapApp
+from szswap.ui.app import SzSwapApp
 
 SECRET_TOKEN = "dummy-token-12345"
 
@@ -350,3 +350,16 @@ async def test_editor_and_modal_arrow_navigation(isolated_env: tuple[Path, Path]
 
         await pilot.press("escape")
         await pilot.pause()
+
+
+@pytest.mark.parametrize("target", ["codex", "antigravity"])
+async def test_dashboard_only_shows_target_mappings(isolated_env, target):
+    provider = ProviderConfig(
+        id="gw", display_name="Gateway", target=target, base_url="https://gw.example.com",
+        auth_mode="bearer", auth_env="MY_GW_KEY", model_overrides={"source": "destination"},
+    )
+    save_config(AppConfig(default_provider="gw", providers={"gw": provider}))
+    app = SzSwapApp(initial_mode="providers")
+    async with app.run_test(size=(100, 35)) as pilot:
+        await pilot.pause()
+        assert app._detail_override_keys == ["source"]

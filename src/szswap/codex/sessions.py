@@ -11,13 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from szswap.config import get_szswap_dir
-from szswap.accounts import (
-    TARGET_CODEX,
-    active_account,
-    codex_clean_env,
-    get_codex_home,
-    list_accounts,
-)
+from szswap.accounts import active_account, list_accounts
+from szswap.codex.auth import codex_clean_env, get_codex_home
+from szswap.identity import TARGET_CODEX
 
 _UUID_RE = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",

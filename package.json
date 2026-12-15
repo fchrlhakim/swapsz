@@ -27,7 +27,7 @@
     "npm/bin/szswap.js",
     "npm/lib/bootstrap.js",
     "npm/install.js",
-    "src/szswap/*.py",
+    "src/szswap/**/*.py",
     "pyproject.toml",
     "README.md",
     "LICENSE"

@@ -10,17 +10,15 @@ from pathlib import Path
 import pytest
 from textual.widgets import DataTable, Input, Select
 
-from szswap import cli, engine
+from szswap import cli
+from szswap.codex import provider as engine
 from szswap.config import AppConfig, ConfigError, ProviderConfig, load_config, save_config
 from szswap.fetcher import FetchResult
-from szswap.engine import (
-    EngineError,
-    apply_hotswap,
-    build_codex_launch_spec,
-    build_launch_spec,
-    write_codex_profile_config,
-)
-from szswap.tui import SzSwapApp
+from szswap.claudecode.hotswap import apply_hotswap
+from szswap.claudecode.provider import build_launch_spec
+from szswap.codex.provider import build_codex_launch_spec, write_codex_profile_config
+from szswap.runtime import EngineError
+from szswap.ui.app import SzSwapApp
 
 TOKEN = "sk-router-secret"
 
@@ -252,7 +250,7 @@ def test_cli_providers_shows_target(
 async def test_editor_saves_a_codex_provider(
     env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from szswap import tui as tui_module
+    from szswap.ui import editor as tui_module
 
     monkeypatch.setattr(
         tui_module,

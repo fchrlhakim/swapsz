@@ -10,9 +10,6 @@ from pathlib import Path
 
 from szswap import __version__
 from szswap.accounts import (
-    TARGETS,
-    TARGET_LABELS,
-    AccountError,
     activate_account,
     activation_warnings,
     capture_account,
@@ -20,6 +17,7 @@ from szswap.accounts import (
     login_capture,
     remove_account,
 )
+from szswap.identity import AccountError, TARGETS, TARGET_LABELS
 from szswap.config import (
     AppConfig,
     ConfigError,
@@ -33,18 +31,21 @@ from szswap.config import (
     save_config,
     save_secret,
 )
-from szswap.engine import (
-    EngineError,
-    apply_hotswap,
-    get_status,
-    restore_anthropic,
-    run_antigravity_isolated,
-    run_codex_isolated,
-    run_isolated,
-)
+from szswap.antigravity.provider import run_antigravity_isolated
+from szswap.claudecode.hotswap import apply_hotswap, restore_anthropic
+from szswap.claudecode.provider import run_isolated
+from szswap.claudecode.settings import get_status
+from szswap.codex.provider import run_codex_isolated
+from szswap.runtime import EngineError
 from szswap.fetcher import FetchError, fetch_gemini_models, fetch_models
-from szswap.sessions import SessionError, list_codex_sessions, project_sessions, resume_codex_session
-from szswap.tui import LaunchRequest, SzSwapApp
+from szswap.codex.sessions import (
+    SessionError,
+    list_codex_sessions,
+    project_sessions,
+    resume_codex_session,
+)
+from szswap.ui.app import SzSwapApp
+from szswap.ui.theme import LaunchRequest
 
 
 def _require_provider(cfg: AppConfig, provider_id: str) -> ProviderConfig:
@@ -395,9 +396,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ui = sub.add_parser("ui", help="Launch the interactive TUI (default)")
     p_ui.add_argument(
         "--mode",
-        choices=["home", "providers", "accounts"],
+        choices=["home", "providers", "accounts", "sessions"],
         default="home",
-        help="Start view: the mode menu (default), providers, or accounts",
+        help="Start view: the mode menu (default), providers, accounts or sessions",
     )
 
     p_run = sub.add_parser(
@@ -407,7 +408,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_use = sub.add_parser(
         "use",
-        help="Toggle Hot-Swap (~/.claude/settings.json) to a provider, or 'off' / 'anthropic' / 'default'",
+        help="Toggle Hot-Swap (~/.claude/settings.json) to a provider, or 'off'",
     )
     p_use.add_argument("target", help="Provider ID or 'off'")
 

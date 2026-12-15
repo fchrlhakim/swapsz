@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from szswap.claudecode import auth as claudecode
+
 import base64
 import json
 from pathlib import Path
@@ -10,10 +12,10 @@ import pytest
 
 from szswap import accounts
 from szswap.accounts import capture_account
-from szswap.accounts_tui import AccountsScreen
+from szswap.ui.accounts import AccountsScreen
 from szswap.cli import build_parser
-from szswap.home_tui import HomeScreen
-from szswap.tui import SzSwapApp
+from szswap.ui.home import HomeScreen
+from szswap.ui.app import SzSwapApp
 
 
 def _jwt(claims: dict) -> str:
@@ -55,7 +57,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     monkeypatch.setenv("SZSWAP_CLAUDE_DIR", str(claude_dir))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", raising=False)
-    monkeypatch.setattr(accounts, "_use_keychain", lambda: False)
+    monkeypatch.setattr(claudecode, "_use_keychain", lambda: False)
     return {"codex": codex_home, "claude": claude_dir, "tmp": tmp_path}
 
 
@@ -64,7 +66,7 @@ async def test_landing_screen_offers_both_modes(env: dict[str, Path]) -> None:
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         assert isinstance(app.screen, HomeScreen)
-        assert "0 provider(s)" in app.screen._providers_line
+        assert "0 providers" in app.screen._providers_line
         assert "Claude Code" in app.screen._accounts_line
         assert "Codex" in app.screen._accounts_line
 
@@ -138,31 +140,39 @@ async def test_landing_summary_shows_active_accounts(env: dict[str, Path]) -> No
 
 def test_cli_ui_accepts_mode() -> None:
     parser = build_parser()
+    assert parser.parse_args(["ui", "--mode", "sessions"]).mode == "sessions"
     assert parser.parse_args(["ui"]).mode == "home"
     assert parser.parse_args(["ui", "--mode", "accounts"]).mode == "accounts"
     assert parser.parse_args(["ui", "--mode", "providers"]).mode == "providers"
 
 
 async def test_sessions_shortcut_and_search(env, monkeypatch):
-    from textual.widgets import DataTable, Input, Select
-    from szswap.sessions import CodexSession
-    import szswap.accounts_tui as view
+    from textual.widgets import DataTable, Input
+    from szswap.codex.sessions import CodexSession
+    import szswap.ui.sessions as view
 
     item = CodexSession("11111111-2222-3333-4444-555555555555", env["tmp"] / "a.jsonl",
                         str(Path.cwd()), None, 1000, 1024, None, None, "office", False, "Refactor")
     monkeypatch.setattr(view, "list_codex_sessions", lambda **kw: [item])
     app = SzSwapApp()
-    async with app.run_test(size=(110, 32)) as pilot:
+    async with app.run_test(size=(80, 24)) as pilot:
         await pilot.press("s")
         await pilot.pause()
         screen = app.screen
-        assert screen.query_one("#sel-account-target", Select).value == "codex"
+        assert isinstance(screen, view.SessionsScreen)
         search = screen.query_one("#acc-session-search", Input)
         table = screen.query_one("#acc-sessions-table", DataTable)
-        search.value = "missing"
+        await pilot.press("slash", "s", "a", "q")
+        assert search.value == "saq"
         await pilot.pause()
         assert table.row_count == 0
         search.value = "OFFICE refact"
         await pilot.pause()
         assert table.row_count == 1
         assert screen._selected_session() == item
+        await pilot.press("escape")
+        assert table.has_focus and not search.value
+        await pilot.press("ctrl+f")
+        assert not screen._all_session_folders
+        await pilot.press("escape")
+        assert isinstance(app.screen, HomeScreen)

@@ -13,7 +13,7 @@ import pytest
 from textual.widgets import Input
 
 from szswap import cli
-from szswap.catalog import get_claude_model_rows
+from szswap.claudecode.catalog import get_claude_model_rows
 from szswap.config import (
     AppConfig,
     ConfigError,
@@ -22,14 +22,12 @@ from szswap.config import (
     load_secrets,
     save_config,
 )
-from szswap.engine import (
-    EngineError,
-    apply_hotswap,
-    get_status,
-    prepare_isolated_profile,
-    restore_anthropic,
-)
-from szswap.tui import ConfirmReplaceProviderModal, SzSwapApp
+from szswap.claudecode.hotswap import apply_hotswap, restore_anthropic
+from szswap.claudecode.provider import prepare_isolated_profile
+from szswap.claudecode.settings import get_status
+from szswap.runtime import EngineError
+from szswap.ui.app import SzSwapApp
+from szswap.ui.confirm import ConfirmReplaceProviderModal
 
 
 def _write_provider_config(path: Path, provider: ProviderConfig) -> None:

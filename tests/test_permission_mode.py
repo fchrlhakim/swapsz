@@ -18,8 +18,9 @@ from szswap.config import (
     save_config,
     validate_permission_mode,
 )
-from szswap.engine import apply_hotswap, build_launch_spec, restore_anthropic
-from szswap.tui import SzSwapApp
+from szswap.claudecode.hotswap import apply_hotswap, restore_anthropic
+from szswap.claudecode.provider import build_launch_spec
+from szswap.ui.app import SzSwapApp
 
 
 def _provider(**overrides: object) -> ProviderConfig:

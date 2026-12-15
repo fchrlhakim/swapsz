@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 import szswap
-from szswap.catalog import DEFAULT_CLAUDE_MODELS, get_claude_model_rows
+from szswap.claudecode.catalog import DEFAULT_CLAUDE_MODELS, get_claude_model_rows
 from szswap.config import (
     AppConfig,
     ConfigError,
@@ -22,16 +22,10 @@ from szswap.config import (
     validate_env_var_name,
     validate_provider_id,
 )
-from szswap.engine import (
-    MANAGED_ENV_KEYS,
-    EngineError,
-    apply_hotswap,
-    build_launch_spec,
-    get_status,
-    prepare_isolated_profile,
-    read_claude_account_readonly,
-    restore_anthropic,
-)
+from szswap.claudecode.hotswap import apply_hotswap, restore_anthropic
+from szswap.claudecode.provider import build_launch_spec, prepare_isolated_profile
+from szswap.claudecode.settings import MANAGED_ENV_KEYS, get_status, read_claude_account_readonly
+from szswap.runtime import EngineError
 from szswap.fetcher import (
     FetchError,
     build_models_url,

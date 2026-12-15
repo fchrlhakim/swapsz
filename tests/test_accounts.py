@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from szswap.claudecode import auth as claudecode
+from szswap.codex import auth as codex
+from szswap import keychain
+
 import base64
 import json
 import os
@@ -15,16 +19,15 @@ from textual.widgets import DataTable, Input, Select
 
 from szswap import accounts
 from szswap.accounts import (
-    AccountError,
     activate_account,
     activation_warnings,
-    accounts_root,
     capture_account,
     find_account,
     list_accounts,
     login_capture,
     remove_account,
 )
+from szswap.identity import AccountError, accounts_root
 from szswap.cli import main
 
 
@@ -55,6 +58,16 @@ def _auth_payload(email: str, account_id: str, access_token: str) -> str:
     )
 
 
+_real_stop = codex._stop_codex_daemon
+
+
+@pytest.fixture(autouse=True)
+def daemon_stops(monkeypatch):
+    calls = []
+    monkeypatch.setattr(codex, "_stop_codex_daemon", lambda: calls.append("stop"))
+    return calls
+
+
 @pytest.fixture
 def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     codex_home = tmp_path / "codex"
@@ -65,7 +78,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     monkeypatch.setenv("SZSWAP_CLAUDE_DIR", str(claude_dir))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", raising=False)
-    monkeypatch.setattr(accounts, "_use_keychain", lambda: False)
+    monkeypatch.setattr(claudecode, "_use_keychain", lambda: False)
     return {"codex": codex_home, "claude": claude_dir, "tmp": tmp_path}
 
 
@@ -207,7 +220,7 @@ def test_stale_login_dir_is_cleaned_up_on_the_next_login(
         return subprocess.CompletedProcess(cmd, 0)
 
     _fake_codex_binary(monkeypatch)
-    monkeypatch.setattr(accounts.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     login_capture("codex", "work")
 
     assert not stale.exists()
@@ -232,7 +245,6 @@ def test_activation_warns_about_shell_overrides(
     for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.setattr(accounts, "_codex_daemon_running", lambda: False)
     assert activation_warnings("codex") == []
     assert activation_warnings("claude") == []
 
@@ -245,17 +257,54 @@ def test_activation_warns_about_shell_overrides(
     assert claude_warnings and "ANTHROPIC_BASE_URL" in claude_warnings[0]
 
 
-def test_activation_warns_about_the_codex_daemon(
-    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    for name in accounts._CODEX_OVERRIDE_ENV:
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(accounts, "_codex_daemon_running", lambda: True)
+def test_switch_stops_daemon_before_replacing_auth(env, monkeypatch):
+    home = env["codex"]
+    auth = _write_codex_auth(home, "work@example.com", "work", "first")
+    capture_account("codex", "work")
+    _write_codex_auth(home, "me@example.com", "me", "second")
+    capture_account("codex", "me")
+    calls = []
 
-    warnings = activation_warnings("codex")
-    assert warnings
-    assert "app-server daemon" in warnings[0]
-    assert "--no-daemon" in warnings[0]
+    def stop(cmd, **kwargs):
+        calls.append(cmd)
+        assert kwargs["env"]["CODEX_HOME"] == str(home.resolve())
+        assert "OPENAI_API_KEY" not in kwargs["env"]
+        assert kwargs["check"] and kwargs["timeout"] > 0
+        assert json.loads(auth.read_text())["tokens"]["account_id"] == "me"
+        _write_codex_auth(home, "me@example.com", "me", "refreshed")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setenv("OPENAI_API_KEY", "dummy")
+    monkeypatch.setattr(codex, "_stop_codex_daemon", _real_stop)
+    monkeypatch.setattr(codex, "_resolve_binary", lambda name: "/bin/codex")
+    monkeypatch.setattr(subprocess, "run", stop)
+    activate_account("codex", "work")
+    assert calls == [["/bin/codex", "app-server", "daemon", "stop"]]
+    assert json.loads(auth.read_text())["tokens"]["account_id"] == "work"
+    saved = accounts._credentials_path("codex", "me")
+    assert json.loads(saved.read_text())["tokens"]["access_token"] == "refreshed"
+
+
+@pytest.mark.parametrize("failure", [
+    subprocess.CalledProcessError(1, "codex"), subprocess.TimeoutExpired("codex", 60), OSError()
+])
+def test_stop_failure_preserves_codex_login(env, monkeypatch, failure):
+    home = env["codex"]
+    auth = _write_codex_auth(home, "work@example.com", "work", "first")
+    capture_account("codex", "work")
+    _write_codex_auth(home, "me@example.com", "me", "second")
+    capture_account("codex", "me")
+    before = auth.read_bytes()
+
+    def fail(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(codex, "_stop_codex_daemon", _real_stop)
+    monkeypatch.setattr(codex, "_resolve_binary", lambda name: "/bin/codex")
+    monkeypatch.setattr(subprocess, "run", fail)
+    with pytest.raises(AccountError, match="Login unchanged"):
+        activate_account("codex", "work")
+    assert auth.read_bytes() == before
 
 
 # ---------------------------------------------------------------------------
@@ -324,10 +373,10 @@ def test_keychain_read_write_commands(monkeypatch: pytest.MonkeyPatch) -> None:
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         return subprocess.CompletedProcess(cmd, 0, stdout='{"ok":true}\n', stderr="")
 
-    monkeypatch.setattr(accounts.subprocess, "run", fake_run)
-    assert accounts._keychain_read() == '{"ok":true}'
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert keychain._keychain_read() == '{"ok":true}'
 
-    accounts._keychain_write('{"secret":"value"}')
+    keychain._keychain_write('{"secret":"value"}')
 
     assert calls[0][:2] == ["/usr/bin/security", "find-generic-password"]
     assert "Claude Code-credentials" in calls[0]
@@ -342,9 +391,9 @@ def test_keychain_not_found_is_a_clear_error(monkeypatch: pytest.MonkeyPatch) ->
     def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
         return subprocess.CompletedProcess(cmd, 44, stdout="", stderr="")
 
-    monkeypatch.setattr(accounts.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     with pytest.raises(AccountError, match="not logged in"):
-        accounts._keychain_read()
+        keychain._keychain_read()
 
 
 # ---------------------------------------------------------------------------
@@ -354,7 +403,7 @@ def test_keychain_not_found_is_a_clear_error(monkeypatch: pytest.MonkeyPatch) ->
 
 def _fake_codex_binary(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        accounts.shutil,
+        __import__("shutil"),
         "which",
         lambda name: "/usr/bin/codex" if name.startswith("codex") else None,
     )
@@ -378,7 +427,7 @@ def test_codex_login_uses_a_throwaway_home(
         return subprocess.CompletedProcess(cmd, 0)
 
     _fake_codex_binary(monkeypatch)
-    monkeypatch.setattr(accounts.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setenv("OPENAI_API_KEY", "must-not-leak")
 
     record = login_capture("codex", "work")
@@ -402,7 +451,7 @@ def test_codex_login_failure_saves_nothing(
 ) -> None:
     _fake_codex_binary(monkeypatch)
     monkeypatch.setattr(
-        accounts.subprocess,
+        subprocess,
         "run",
         lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 1),
     )
@@ -416,7 +465,7 @@ def test_codex_login_without_auth_file_is_an_error(
 ) -> None:
     _fake_codex_binary(monkeypatch)
     monkeypatch.setattr(
-        accounts.subprocess,
+        subprocess,
         "run",
         lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0),
     )
@@ -427,7 +476,7 @@ def test_codex_login_without_auth_file_is_an_error(
 def test_login_requires_the_cli_on_path(
     env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(accounts.shutil, "which", lambda name: None)
+    monkeypatch.setattr(__import__("shutil"), "which", lambda name: None)
     with pytest.raises(AccountError, match="not found on PATH"):
         login_capture("codex", "work")
 
@@ -444,11 +493,11 @@ def test_claude_login_runs_the_cli_then_captures(
         return subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(
-        accounts.shutil,
+        __import__("shutil"),
         "which",
         lambda name: "/usr/bin/claude" if name.startswith("claude") else None,
     )
-    monkeypatch.setattr(accounts.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "must-not-leak")
 
     record = login_capture("claude", "second")
@@ -524,7 +573,7 @@ def test_cli_account_login(
         return subprocess.CompletedProcess(cmd, 0)
 
     _fake_codex_binary(monkeypatch)
-    monkeypatch.setattr(accounts.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
 
     assert main(["account", "login", "codex", "work"]) == 0
     output = capsys.readouterr().out
@@ -540,8 +589,8 @@ def test_cli_account_login(
 async def test_accounts_screen_add_via_login(
     env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from szswap.accounts_tui import AccountsScreen
-    from szswap.tui import SzSwapApp
+    from szswap.ui.accounts import AccountsScreen
+    from szswap.ui.app import SzSwapApp
 
     def fake_run(cmd, env=None, check=False, **kwargs):  # type: ignore[no-untyped-def]
         home = Path(dict(env or {})["CODEX_HOME"])
@@ -551,12 +600,12 @@ async def test_accounts_screen_add_via_login(
         return subprocess.CompletedProcess(cmd, 0)
 
     _fake_codex_binary(monkeypatch)
-    monkeypatch.setattr(accounts.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
 
     app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
-        await pilot.press("s")
+        await pilot.press("a")
         await pilot.pause()
         assert isinstance(app.screen, AccountsScreen)
 
@@ -577,15 +626,15 @@ async def test_accounts_screen_add_via_login(
 
 
 async def test_accounts_screen_captures_current_login(env: dict[str, Path]) -> None:
-    from szswap.accounts_tui import AccountsScreen
-    from szswap.tui import SzSwapApp
+    from szswap.ui.accounts import AccountsScreen
+    from szswap.ui.app import SzSwapApp
 
     _write_codex_auth(env["codex"], "work@example.com", "acc-work", "token-work")
 
     app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
-        await pilot.press("s")
+        await pilot.press("a")
         await pilot.pause()
         assert isinstance(app.screen, AccountsScreen)
 
@@ -610,8 +659,8 @@ async def test_accounts_screen_captures_current_login(env: dict[str, Path]) -> N
 
 
 async def test_accounts_screen_switches_login(env: dict[str, Path]) -> None:
-    from szswap.accounts_tui import AccountsScreen
-    from szswap.tui import SzSwapApp
+    from szswap.ui.accounts import AccountsScreen
+    from szswap.ui.app import SzSwapApp
 
     auth = _write_codex_auth(env["codex"], "work@example.com", "acc-work", "token-work")
     capture_account("codex", "work")
@@ -623,7 +672,7 @@ async def test_accounts_screen_switches_login(env: dict[str, Path]) -> None:
     app = SzSwapApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
-        await pilot.press("s")
+        await pilot.press("a")
         await pilot.pause()
         assert isinstance(app.screen, AccountsScreen)
 
@@ -641,12 +690,12 @@ async def test_accounts_screen_switches_login(env: dict[str, Path]) -> None:
     assert json.loads(auth.read_text(encoding="utf-8"))["tokens"]["access_token"] == "token-work"
 
 
-async def test_accounts_screen_embeds_codex_sessions(
+async def test_accounts_screen_opens_codex_sessions(
     env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import szswap.accounts_tui as acc_tui
-    from szswap.sessions import CodexSession
-    from szswap.tui import SzSwapApp
+    import szswap.ui.sessions as acc_tui
+    from szswap.codex.sessions import CodexSession
+    from szswap.ui.app import SzSwapApp
 
     session = CodexSession(
         uuid="01a26f7d-ecc2-79b3-b2b7-cf0a120a3e73",
@@ -671,13 +720,14 @@ async def test_accounts_screen_embeds_codex_sessions(
         await pilot.pause()
         screen = app.screen
 
-        # Claude accounts have no session panel.
-        assert screen.query_one("#acc-sessions").display is False
-
-        screen.query_one("#sel-account-target", Select).value = "codex"
+        assert not screen.query_one("#btn-sessions").display
+        await pilot.press("2")
         await pilot.pause()
-        assert screen.query_one("#acc-sessions").display is True
-
+        assert screen.query_one("#sel-account-target", Select).value == "codex"
+        await pilot.click("#btn-sessions")
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, acc_tui.SessionsScreen)
         table = screen.query_one("#acc-sessions-table", DataTable)
         assert table.row_count == 1
         await pilot.click("#btn-acc-session-resume")
@@ -686,17 +736,18 @@ async def test_accounts_screen_embeds_codex_sessions(
     assert resumed == ["01a26f7d-ecc2-79b3-b2b7-cf0a120a3e73"]
 
 
-def test_reselecting_active_account_preserves_refreshed_credentials(env):
+def test_reselecting_active_account_preserves_refreshed_credentials(env, daemon_stops):
     home = env["codex"]
     auth = _write_codex_auth(home, "local@example.com", "work", "old")
     capture_account("codex", "work")
     _write_codex_auth(home, "local@example.com", "work", "new")
     activate_account("codex", "work")
+    assert daemon_stops == []
     assert json.loads(auth.read_text())["tokens"]["access_token"] == "new"
 
 
 @pytest.mark.parametrize("config", ["[broken", 'cli_auth_credentials_store="auto"'])
-def test_invalid_store_never_overwrites_live_auth(env, config):
+def test_invalid_store_never_overwrites_live_auth(env, config, daemon_stops):
     home = env["codex"]
     auth = _write_codex_auth(home, "local@example.com", "work", "old")
     capture_account("codex", "work")
@@ -704,4 +755,5 @@ def test_invalid_store_never_overwrites_live_auth(env, config):
     (home / "config.toml").write_text(config)
     with pytest.raises(AccountError):
         activate_account("codex", "work")
+    assert daemon_stops == []
     assert json.loads(auth.read_text())["tokens"]["access_token"] == "new"
