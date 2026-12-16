@@ -757,3 +757,64 @@ def test_invalid_store_never_overwrites_live_auth(env, config, daemon_stops):
         activate_account("codex", "work")
     assert daemon_stops == []
     assert json.loads(auth.read_text())["tokens"]["access_token"] == "new"
+
+
+def test_codex_switch_lock_blocks_other_process(env, daemon_stops):
+    import sys
+
+    path = _write_codex_auth(env["codex"], "a@example.com", "a", "one")
+    capture_account("codex", "first")
+    original = path.read_text()
+    code = """
+from szswap.codex.switch import switch_lock
+with switch_lock():
+    print('locked', flush=True)
+    input()
+"""
+    with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as child:
+        try:
+            assert child.stdout.readline().strip() == "locked"
+            with pytest.raises(AccountError, match="Another switch"):
+                activate_account("codex", "first")
+            assert path.read_text() == original
+            assert daemon_stops == []
+        finally:
+            child.kill()
+            child.wait(timeout=5)
+    assert activate_account("codex", "first").account_id == "first"
+
+
+@pytest.mark.parametrize("failure", ["before", "after", "external", "logged_out"])
+def test_codex_switch_recovery(env, monkeypatch, failure):
+    path = _write_codex_auth(env["codex"], "a@example.com", "a", "one")
+    capture_account("codex", "first")
+    refreshed = _auth_payload("b@example.com", "b", "fresh")
+    external = _auth_payload("c@example.com", "c", "other")
+    if failure == "logged_out":
+        path.unlink()
+    else:
+        _write_codex_auth(env["codex"], "b@example.com", "b", "old")
+        capture_account("codex", "second")
+        monkeypatch.setattr(codex, "_stop_codex_daemon", lambda: path.write_text(refreshed))
+
+    write = codex._codex_write
+
+    def fail(value):
+        if failure != "before":
+            write(value)
+        if failure == "external":
+            path.write_text(external)
+            return
+        raise OSError("simulated write failure")
+
+    monkeypatch.setattr(codex, "_codex_write", fail)
+    with pytest.raises(AccountError, match="unchanged|restored|untouched"):
+        activate_account("codex", "first")
+    if failure == "logged_out":
+        assert not path.exists()
+    else:
+        assert path.read_text() == (external if failure == "external" else refreshed)
+    monkeypatch.setattr(codex, "_codex_write", write)
+    if failure != "external":
+        assert activate_account("codex", "first").account_id == "first"

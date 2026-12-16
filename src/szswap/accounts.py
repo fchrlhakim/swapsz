@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from szswap.codex import auth as codex
-from szswap.claudecode import auth as claudecode
-from szswap.antigravity import auth as antigravity
-
 import json
 import os
 import re
-
+from contextlib import nullcontext
 from pathlib import Path
+
+from szswap.antigravity import auth as antigravity
+from szswap.claudecode import auth as claudecode
+from szswap.codex import auth as codex
+from szswap.codex import switch as codex_switch
 from szswap.identity import (
     AccountError,
     AccountRecord,
@@ -349,6 +350,11 @@ def activate_account(
     allow_unsaved_current: bool = False,
 ) -> AccountRecord:
     """Make a stored login the active one for the selected application."""
+    with codex_switch.switch_lock() if target == TARGET_CODEX else nullcontext():
+        return _activate_locked(target, account_id, allow_unsaved_current)
+
+
+def _activate_locked(target: str, account_id: str, allow_unsaved_current: bool) -> AccountRecord:
     record = find_account(target, account_id)
     credentials = _stored_credentials(target, record.account_id)
     if credentials is None:
@@ -371,10 +377,12 @@ def activate_account(
     if synced and synced.account_id == record.account_id:
         return synced
     if target == TARGET_CODEX:
-        codex.prepare_switch(current)
+        previous = codex_switch.prepare_switch(current)
         if synced and sync_current(target) is None:
             raise AccountError("Could not sync the outgoing Codex login after shutdown.")
-    _BACKENDS[target].apply(credentials, record.meta)
+        codex_switch.commit_switch(credentials, previous)
+    else:
+        _BACKENDS[target].apply(credentials, record.meta)
     return record
 
 

@@ -230,10 +230,6 @@ def current_identity() -> str | None:
     return capture().identity
 
 
-def apply(credentials: str, meta: dict[str, Any]) -> None:
-    _codex_write(credentials)
-
-
 def _file_identity() -> str | None:
     return _codex_identity(_codex_read()) if _codex_auth_file().exists() else None
 
@@ -244,10 +240,3 @@ def validate_switch(credentials: str, identity: str) -> str | None:
     if _codex_identity(credentials) != identity:
         raise AccountError("Saved credentials do not match this Codex account.")
     return _file_identity()
-
-
-def prepare_switch(current: str | None) -> None:
-    # Shutdown can flush a refreshed token. Never overwrite a different login.
-    _stop_codex_daemon()
-    if _file_identity() != current:
-        raise AccountError("Codex login changed during shutdown. Check the active account and retry.")

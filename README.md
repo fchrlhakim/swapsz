@@ -391,6 +391,14 @@ The `*` in `szswap account list` marks the login that is active right now.
   the new login. This can disconnect clients using that daemon. If shutdown
   fails, the switch stops before replacing the credentials. Selecting the
   active account leaves the daemon running. Reopen existing clients after a switch.
+- **Concurrent switches** for the same Codex home are rejected while another
+  szswap switch holds the lock. The OS releases it on process exit. Leave
+  `.szswap-switch.lock` in place. Other Codex clients do not take this lock.
+- **Recovery** uses the latest login read after daemon shutdown. If a write
+  or verification fails, szswap restores the previous state only when the
+  file still matches the attempted login. If it finds an unexpected login,
+  check the active account before retrying. Recovery is in memory and cannot
+  run after a forced exit. Reopen clients if the daemon stopped.
 - Shell variables (`OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`,
   `OPENAI_ACCESS_TOKEN`) can override the switched login; szswap warns if any are
   set.
