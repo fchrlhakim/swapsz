@@ -4,13 +4,13 @@
   "description": "Provider & account switcher for Claude Code, Codex and Antigravity",
   "license": "MIT",
   "author": "seiz888",
-  "homepage": "https://github.com/seiz888/szswap",
+  "homepage": "https://github.com/fchrlhakim/swapsz",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/seiz888/szswap.git"
+    "url": "git+https://github.com/fchrlhakim/swapsz.git"
   },
   "bugs": {
-    "url": "https://github.com/seiz888/szswap/issues"
+    "url": "https://github.com/fchrlhakim/swapsz/issues"
   },
   "keywords": [
     "claude-code",

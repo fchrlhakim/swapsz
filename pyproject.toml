@@ -40,10 +40,10 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/seiz888/szswap"
-Repository = "https://github.com/seiz888/szswap"
-Issues = "https://github.com/seiz888/szswap/issues"
-Changelog = "https://github.com/seiz888/szswap/commits/main"
+Homepage = "https://github.com/fchrlhakim/swapsz"
+Repository = "https://github.com/fchrlhakim/swapsz"
+Issues = "https://github.com/fchrlhakim/swapsz/issues"
+Changelog = "https://github.com/fchrlhakim/swapsz/commits/main"
 
 [project.scripts]
 szswap = "szswap.cli:main"

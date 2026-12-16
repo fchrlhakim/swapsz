@@ -89,7 +89,7 @@ command — pick whatever you already use.
 
 ```bash
 uv tool install .                                       # from a checkout
-uv tool install git+https://github.com/seiz888/szswap   # from git
+uv tool install git+https://github.com/fchrlhakim/swapsz   # from git
 pipx install .                                          # or from git
 pip install --user .                                    # plain pip
 ```
@@ -668,8 +668,8 @@ cached_models = []
 
 ```bash
 # npm / bun installs
-npm install -g git+https://github.com/seiz888/szswap.git   # or: npm install -g szswap
-bun add -g   git+https://github.com/seiz888/szswap.git
+npm install -g git+https://github.com/fchrlhakim/swapsz.git   # or: npm install -g szswap
+bun add -g   git+https://github.com/fchrlhakim/swapsz.git
 
 # Python tool installs
 uv tool upgrade szswap
