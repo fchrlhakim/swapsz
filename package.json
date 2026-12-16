@@ -1,6 +1,6 @@
 {
   "name": "swapsz",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Provider & account switcher for Claude Code, Codex and Antigravity",
   "license": "MIT",
   "author": "seiz888",
