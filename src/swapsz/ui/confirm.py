@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from rich.markup import escape
 from swapsz.config import ProviderConfig
+from swapsz.identity import TARGET_LABELS
 from swapsz.ui.theme import _step_focus
 from textual import events, on
 from textual.app import ComposeResult
@@ -300,3 +301,114 @@ class ConfirmReplaceProviderModal(ModalScreen[bool]):
     @on(Button.Pressed, "#btn-cancel-replace")
     def action_cancel(self) -> None:
         self.dismiss(False)
+
+
+class ConfirmUnsavedLoginModal(ModalScreen[str | None]):
+    """Switch away from a live login that is not stored (possibly revoked)."""
+
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+
+    DEFAULT_CSS = """
+    ConfirmUnsavedLoginModal {
+        align: center middle;
+        background: rgba(8, 10, 16, 0.76);
+    }
+    #unsaved-dialog {
+        width: 74;
+        height: auto;
+        border: round $warning;
+        border-title-color: $warning;
+        border-title-style: bold;
+        background: $surface;
+        padding: 1 2;
+    }
+    #unsaved-body {
+        margin-bottom: 1;
+        padding: 1 2;
+        background: #11151E;
+    }
+    #unsaved-buttons {
+        height: auto;
+        align: right middle;
+        margin-top: 1;
+    }
+    #unsaved-buttons Button { margin-left: 1; }
+    """
+
+    def __init__(
+        self,
+        target: str,
+        account_id: str,
+        *,
+        allow_capture: bool = True,
+    ) -> None:
+        super().__init__()
+        self._target = target
+        self._account_id = account_id
+        self._allow_capture = allow_capture
+
+    def compose(self) -> ComposeResult:
+        label = TARGET_LABELS.get(self._target, self._target)
+        with Vertical(id="unsaved-dialog"):
+            yield Static(
+                (
+                    f"The current [bold #F8FAFC]{escape(label)}[/] login is not saved as an "
+                    "account.\n"
+                    "[#94A3B8]If it is revoked or banned, capturing it only stores a dead "
+                    "credential. Switching discards it.[/]\n\n"
+                    f"Target: [bold #38BDF8]{escape(self._account_id)}[/]"
+                ),
+                id="unsaved-body",
+                markup=True,
+            )
+            with Horizontal(id="unsaved-buttons"):
+                yield Button(
+                    "Switch anyway",
+                    id="btn-unsaved-switch",
+                    variant="warning",
+                    classes="chip",
+                    compact=True,
+                )
+                if self._allow_capture:
+                    yield Button(
+                        "Capture current",
+                        id="btn-unsaved-capture",
+                        classes="chip",
+                        compact=True,
+                    )
+                yield Button("Cancel", id="btn-unsaved-cancel", classes="chip", compact=True)
+
+    def on_mount(self) -> None:
+        dialog = self.query_one("#unsaved-dialog", Vertical)
+        dialog.border_title = "Current Login Not Saved"
+        dialog.border_subtitle = "←/→ choose · Enter confirm · Esc cancel"
+        self.query_one("#btn-unsaved-switch", Button).focus()
+
+    def _buttons(self) -> list[Widget]:
+        return list(self.query("#unsaved-buttons Button"))
+
+    def on_key(self, event: events.Key) -> None:
+        if event.key == "left":
+            if _step_focus(self._buttons(), self.focused, -1):
+                event.stop()
+                event.prevent_default()
+        elif event.key == "right":
+            if _step_focus(self._buttons(), self.focused, 1):
+                event.stop()
+                event.prevent_default()
+
+    def on_click(self, event: events.Click) -> None:
+        if event.widget is self:
+            self.dismiss(None)
+
+    @on(Button.Pressed, "#btn-unsaved-switch")
+    def _switch(self) -> None:
+        self.dismiss("switch")
+
+    @on(Button.Pressed, "#btn-unsaved-capture")
+    def _capture(self) -> None:
+        self.dismiss("capture")
+
+    @on(Button.Pressed, "#btn-unsaved-cancel")
+    def action_cancel(self) -> None:
+        self.dismiss(None)

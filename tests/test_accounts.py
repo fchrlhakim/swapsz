@@ -27,7 +27,7 @@ from swapsz.accounts import (
     login_capture,
     remove_account,
 )
-from swapsz.identity import AccountError, accounts_root
+from swapsz.identity import AccountError, UnsavedCurrentLogin, accounts_root
 from swapsz.cli import main
 
 
@@ -818,3 +818,50 @@ def test_codex_switch_recovery(env, monkeypatch, failure):
     monkeypatch.setattr(codex, "_codex_write", write)
     if failure != "external":
         assert activate_account("codex", "first").account_id == "first"
+
+
+def test_unsaved_current_login_has_a_dedicated_error(env: dict[str, Path]) -> None:
+    auth = _write_codex_auth(env["codex"], "work@example.com", "acc-work", "token-work")
+    capture_account("codex", "work")
+    auth.write_text(
+        _auth_payload("revoked@example.com", "acc-revoked", "token-dead"), encoding="utf-8"
+    )
+    with pytest.raises(UnsavedCurrentLogin, match="allow-unsaved"):
+        activate_account("codex", "work")
+
+
+async def test_accounts_screen_switch_anyway_when_current_is_revoked(
+    env: dict[str, Path],
+) -> None:
+    from swapsz.ui.accounts import AccountsScreen
+    from swapsz.ui.app import SwapSZApp
+    from swapsz.ui.confirm import ConfirmUnsavedLoginModal
+
+    auth = _write_codex_auth(env["codex"], "work@example.com", "acc-work", "token-work")
+    capture_account("codex", "work")
+    auth.write_text(
+        _auth_payload("revoked@example.com", "acc-revoked", "token-dead"), encoding="utf-8"
+    )
+
+    app = SwapSZApp(initial_mode="providers")
+    async with app.run_test(size=(140, 46)) as pilot:
+        await pilot.pause()
+        await pilot.press("a")
+        await pilot.pause()
+        assert isinstance(app.screen, AccountsScreen)
+
+        app.screen.query_one("#sel-account-target", Select).value = "codex"
+        await pilot.pause()
+        table = app.screen.query_one("#acc-table", DataTable)
+        table.move_cursor(row=0)
+        await pilot.pause()
+
+        await pilot.click("#btn-account-activate")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmUnsavedLoginModal)
+        assert app.screen.query_one("#btn-unsaved-capture") is not None
+
+        await pilot.click("#btn-unsaved-switch")
+        await pilot.pause()
+
+    assert json.loads(auth.read_text(encoding="utf-8"))["tokens"]["access_token"] == "token-work"

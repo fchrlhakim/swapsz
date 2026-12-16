@@ -28,6 +28,10 @@ class AccountError(RuntimeError):
     """Raised when an account cannot be captured, activated, or removed."""
 
 
+class UnsavedCurrentLogin(AccountError):
+    """The live login matches no saved slot, so switching discards it."""
+
+
 @dataclass
 class AccountRecord:
     """A stored login for one target."""

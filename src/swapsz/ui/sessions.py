@@ -15,7 +15,8 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Input, Static
 
 from swapsz.accounts import activate_account, active_account
-from swapsz.identity import AccountError, TARGET_CODEX
+from swapsz.identity import AccountError, TARGET_CODEX, UnsavedCurrentLogin
+from swapsz.ui.confirm import ConfirmUnsavedLoginModal
 from swapsz.codex.sessions import (
     CodexSession,
     SessionError,
@@ -306,8 +307,29 @@ class SessionsScreen(Screen[None]):
         if not session.owner_account_id:
             self.notify("The session's account is not saved in swapsz.", severity="warning")
             return
+        self._switch_to_owner(session)
+
+    def _switch_to_owner(self, session, *, allow_unsaved: bool = False) -> None:
         try:
-            activate_account(TARGET_CODEX, session.owner_account_id)
+            activate_account(
+                TARGET_CODEX,
+                session.owner_account_id,
+                allow_unsaved_current=allow_unsaved,
+            )
+        except UnsavedCurrentLogin:
+            def _choice(choice: str | None) -> None:
+                if choice == "switch":
+                    self._switch_to_owner(session, allow_unsaved=True)
+
+            self.app.push_screen(
+                ConfirmUnsavedLoginModal(
+                    TARGET_CODEX,
+                    session.owner_account_id or "",
+                    allow_capture=False,
+                ),
+                _choice,
+            )
+            return
         except (AccountError, OSError) as exc:
             self._set_error(f"Switch failed: {exc}")
             self.notify(f"Switch failed: {exc}", severity="error")

@@ -13,6 +13,7 @@ from swapsz.codex import switch as codex_switch
 from swapsz.identity import (
     AccountError,
     AccountRecord,
+    UnsavedCurrentLogin,
     TARGETS,
     TARGET_ANTIGRAVITY,
     TARGET_CLAUDE,
@@ -369,9 +370,10 @@ def _activate_locked(target: str, account_id: str, allow_unsaved_current: bool) 
         current = _current_identity(target)
     synced = sync_current(target) if current else None
     if current and synced is None and not allow_unsaved_current:
-        raise AccountError(
+        raise UnsavedCurrentLogin(
             "The current login is not saved as an account. Capture it first "
-            f"(`swapsz account capture {target} <name>`) so switching back is possible."
+            f"(`swapsz account capture {target} <name>`) so switching back is possible. "
+            "If that login is revoked or banned, pass --allow-unsaved."
         )
 
     if synced and synced.account_id == record.account_id:

@@ -22,11 +22,13 @@ from swapsz.accounts import (
 from swapsz.identity import (
     AccountError,
     AccountRecord,
+    UnsavedCurrentLogin,
     TARGET_ANTIGRAVITY,
     TARGET_CLAUDE,
     TARGET_CODEX,
     TARGET_LABELS,
 )
+from swapsz.ui.confirm import ConfirmUnsavedLoginModal
 from swapsz.ui.sessions import SessionsScreen
 
 TARGET_OPTIONS: list[tuple[str, str]] = [
@@ -396,12 +398,9 @@ class AccountsScreen(Screen[None]):
         if record is None:
             self.notify("Select an account first.", severity="warning")
             return
-        try:
-            activate_account(record.target, record.account_id)
-        except (AccountError, OSError) as exc:
-            self._set_error(f"Switch failed: {exc}")
-            self.notify(f"Switch failed: {exc}", severity="error")
-            return
+        self._activate(record, lambda: self._after_activated(record))
+
+    def _after_activated(self, record: AccountRecord) -> None:
         self._set_error("")
         self._refresh()
         self.notify(
@@ -410,6 +409,36 @@ class AccountsScreen(Screen[None]):
         )
         for warning in activation_warnings(record.target):
             self.notify(warning, severity="warning")
+
+    def _activate(
+        self,
+        record: AccountRecord,
+        on_success,
+        *,
+        allow_unsaved: bool = False,
+    ) -> None:
+        try:
+            activate_account(
+                record.target,
+                record.account_id,
+                allow_unsaved_current=allow_unsaved,
+            )
+        except UnsavedCurrentLogin:
+            def _choice(choice: str | None) -> None:
+                if choice == "switch":
+                    self._activate(record, on_success, allow_unsaved=True)
+                elif choice == "capture":
+                    self.action_capture()
+
+            self.app.push_screen(
+                ConfirmUnsavedLoginModal(record.target, record.account_id), _choice
+            )
+            return
+        except (AccountError, OSError) as exc:
+            self._set_error(f"Switch failed: {exc}")
+            self.notify(f"Switch failed: {exc}", severity="error")
+            return
+        on_success()
 
     @on(Button.Pressed, "#btn-account-remove")
     def action_remove(self) -> None:
