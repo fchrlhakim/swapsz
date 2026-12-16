@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from szswap.claudecode import auth as claudecode
-from szswap.codex import auth as codex
-from szswap import keychain
+from swapsz.claudecode import auth as claudecode
+from swapsz.codex import auth as codex
+from swapsz import keychain
 
 import base64
 import json
@@ -17,8 +17,8 @@ from pathlib import Path
 import pytest
 from textual.widgets import DataTable, Input, Select
 
-from szswap import accounts
-from szswap.accounts import (
+from swapsz import accounts
+from swapsz.accounts import (
     activate_account,
     activation_warnings,
     capture_account,
@@ -27,8 +27,8 @@ from szswap.accounts import (
     login_capture,
     remove_account,
 )
-from szswap.identity import AccountError, accounts_root
-from szswap.cli import main
+from swapsz.identity import AccountError, accounts_root
+from swapsz.cli import main
 
 
 def _jwt(claims: dict) -> str:
@@ -75,7 +75,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     claude_dir = tmp_path / "claude"
     claude_dir.mkdir()
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
-    monkeypatch.setenv("SZSWAP_CLAUDE_DIR", str(claude_dir))
+    monkeypatch.setenv("SWAPSZ_CLAUDE_DIR", str(claude_dir))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", raising=False)
     monkeypatch.setattr(claudecode, "_use_keychain", lambda: False)
@@ -589,8 +589,8 @@ def test_cli_account_login(
 async def test_accounts_screen_add_via_login(
     env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from szswap.ui.accounts import AccountsScreen
-    from szswap.ui.app import SzSwapApp
+    from swapsz.ui.accounts import AccountsScreen
+    from swapsz.ui.app import SwapSZApp
 
     def fake_run(cmd, env=None, check=False, **kwargs):  # type: ignore[no-untyped-def]
         home = Path(dict(env or {})["CODEX_HOME"])
@@ -602,7 +602,7 @@ async def test_accounts_screen_add_via_login(
     _fake_codex_binary(monkeypatch)
     monkeypatch.setattr(subprocess, "run", fake_run)
 
-    app = SzSwapApp(initial_mode="providers")
+    app = SwapSZApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.press("a")
@@ -626,12 +626,12 @@ async def test_accounts_screen_add_via_login(
 
 
 async def test_accounts_screen_captures_current_login(env: dict[str, Path]) -> None:
-    from szswap.ui.accounts import AccountsScreen
-    from szswap.ui.app import SzSwapApp
+    from swapsz.ui.accounts import AccountsScreen
+    from swapsz.ui.app import SwapSZApp
 
     _write_codex_auth(env["codex"], "work@example.com", "acc-work", "token-work")
 
-    app = SzSwapApp(initial_mode="providers")
+    app = SwapSZApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.press("a")
@@ -659,8 +659,8 @@ async def test_accounts_screen_captures_current_login(env: dict[str, Path]) -> N
 
 
 async def test_accounts_screen_switches_login(env: dict[str, Path]) -> None:
-    from szswap.ui.accounts import AccountsScreen
-    from szswap.ui.app import SzSwapApp
+    from swapsz.ui.accounts import AccountsScreen
+    from swapsz.ui.app import SwapSZApp
 
     auth = _write_codex_auth(env["codex"], "work@example.com", "acc-work", "token-work")
     capture_account("codex", "work")
@@ -669,7 +669,7 @@ async def test_accounts_screen_switches_login(env: dict[str, Path]) -> None:
     )
     capture_account("codex", "personal")
 
-    app = SzSwapApp(initial_mode="providers")
+    app = SwapSZApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.press("a")
@@ -693,9 +693,9 @@ async def test_accounts_screen_switches_login(env: dict[str, Path]) -> None:
 async def test_accounts_screen_opens_codex_sessions(
     env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import szswap.ui.sessions as acc_tui
-    from szswap.codex.sessions import CodexSession
-    from szswap.ui.app import SzSwapApp
+    import swapsz.ui.sessions as acc_tui
+    from swapsz.codex.sessions import CodexSession
+    from swapsz.ui.app import SwapSZApp
 
     session = CodexSession(
         uuid="01a26f7d-ecc2-79b3-b2b7-cf0a120a3e73",
@@ -715,7 +715,7 @@ async def test_accounts_screen_opens_codex_sessions(
         acc_tui, "resume_codex_session", lambda item, **kwargs: resumed.append(item.uuid) or 0
     )
 
-    app = SzSwapApp(initial_mode="accounts")
+    app = SwapSZApp(initial_mode="accounts")
     async with app.run_test(size=(150, 50)) as pilot:
         await pilot.pause()
         screen = app.screen
@@ -766,7 +766,7 @@ def test_codex_switch_lock_blocks_other_process(env, daemon_stops):
     capture_account("codex", "first")
     original = path.read_text()
     code = """
-from szswap.codex.switch import switch_lock
+from swapsz.codex.switch import switch_lock
 with switch_lock():
     print('locked', flush=True)
     input()

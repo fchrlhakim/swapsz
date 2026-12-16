@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from szswap.antigravity import auth as antigravity
+from swapsz.antigravity import auth as antigravity
 
 import json
 import subprocess
@@ -11,14 +11,14 @@ from pathlib import Path
 import httpx
 import pytest
 
-from szswap import accounts, cli
-from szswap.antigravity import provider as engine
-from szswap.accounts import activate_account, capture_account, list_accounts
-from szswap.identity import AccountError
-from szswap.config import AppConfig, ConfigError, ProviderConfig, load_config, save_config
-from szswap.antigravity.provider import build_antigravity_launch_spec
-from szswap.runtime import EngineError
-from szswap.fetcher import FetchError, FetchResult, fetch_gemini_models_async
+from swapsz import accounts, cli
+from swapsz.antigravity import provider as engine
+from swapsz.accounts import activate_account, capture_account, list_accounts
+from swapsz.identity import AccountError
+from swapsz.config import AppConfig, ConfigError, ProviderConfig, load_config, save_config
+from swapsz.antigravity.provider import build_antigravity_launch_spec
+from swapsz.runtime import EngineError
+from swapsz.fetcher import FetchError, FetchResult, fetch_gemini_models_async
 
 TOKEN = "gateway-key-secret"
 
@@ -43,7 +43,7 @@ def _provider(**overrides: object) -> ProviderConfig:
 
 @pytest.fixture
 def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
-    monkeypatch.setenv("SZSWAP_HOME", str(tmp_path / "szswap"))
+    monkeypatch.setenv("SWAPSZ_HOME", str(tmp_path / "swapsz"))
     monkeypatch.setenv("AGW_KEY", TOKEN)
     monkeypatch.setattr(engine, "antigravity_running", lambda: False)
     monkeypatch.setattr(
@@ -94,7 +94,7 @@ def test_app_launch_uses_gateway_env(env: dict[str, Path], monkeypatch: pytest.M
     fake_app = env["tmp"] / "Antigravity"
     fake_app.write_text("#!/bin/sh\nexit 0\n")
     fake_app.chmod(0o755)
-    monkeypatch.setenv("SZSWAP_ANTIGRAVITY_APP", str(fake_app))
+    monkeypatch.setenv("SWAPSZ_ANTIGRAVITY_APP", str(fake_app))
 
     provider = _provider(
         wire_protocol="openai",
@@ -262,8 +262,8 @@ async def test_editor_uses_app_fields(
 ) -> None:
     from textual.widgets import DataTable, Input, Select
 
-    from szswap.ui import editor as tui_module
-    from szswap.ui.app import SzSwapApp
+    from swapsz.ui import editor as tui_module
+    from swapsz.ui.app import SwapSZApp
 
     async def fake_fetch(base_url, token, timeout=15.0, client=None):  # type: ignore[no-untyped-def]
         return FetchResult(models=["gw-a", "gw-b"], endpoint_used=base_url, status_code=200)
@@ -278,7 +278,7 @@ async def test_editor_uses_app_fields(
     )
     monkeypatch.setattr(tui_module, "fetch_gemini_models_async", fake_fetch)
 
-    app = SzSwapApp(initial_mode="providers")
+    app = SwapSZApp(initial_mode="providers")
     async with app.run_test(size=(150, 50)) as pilot:
         await pilot.pause()
         await pilot.click("#btn-add")
@@ -329,7 +329,7 @@ def test_run_antigravity_uses_the_spec(
     fake_app = env["tmp"] / "Antigravity"
     fake_app.write_text("#!/bin/sh\nexit 0\n")
     fake_app.chmod(0o755)
-    monkeypatch.setenv("SZSWAP_ANTIGRAVITY_APP", str(fake_app))
+    monkeypatch.setenv("SWAPSZ_ANTIGRAVITY_APP", str(fake_app))
     seen: dict[str, object] = {}
 
     def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]

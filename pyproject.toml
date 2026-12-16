@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "szswap"
+name = "swapsz"
 version = "0.1.0"
 description = "Provider & account switcher for Claude Code, Codex and Antigravity"
 readme = "README.md"
@@ -46,14 +46,14 @@ Issues = "https://github.com/fchrlhakim/swapsz/issues"
 Changelog = "https://github.com/fchrlhakim/swapsz/commits/main"
 
 [project.scripts]
-szswap = "szswap.cli:main"
+swapsz = "swapsz.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/szswap"]
+packages = ["src/swapsz"]
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "/src/szswap",
+    "/src/swapsz",
     "/tests",
     "/README.md",
     "/LICENSE",

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from szswap.claudecode import auth as claudecode
+from swapsz.claudecode import auth as claudecode
 
 import base64
 import json
@@ -10,12 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from szswap import accounts
-from szswap.accounts import capture_account
-from szswap.ui.accounts import AccountsScreen
-from szswap.cli import build_parser
-from szswap.ui.home import HomeScreen
-from szswap.ui.app import SzSwapApp
+from swapsz import accounts
+from swapsz.accounts import capture_account
+from swapsz.ui.accounts import AccountsScreen
+from swapsz.cli import build_parser
+from swapsz.ui.home import HomeScreen
+from swapsz.ui.app import SwapSZApp
 
 
 def _jwt(claims: dict) -> str:
@@ -54,7 +54,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     claude_dir = tmp_path / "claude"
     claude_dir.mkdir()
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
-    monkeypatch.setenv("SZSWAP_CLAUDE_DIR", str(claude_dir))
+    monkeypatch.setenv("SWAPSZ_CLAUDE_DIR", str(claude_dir))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", raising=False)
     monkeypatch.setattr(claudecode, "_use_keychain", lambda: False)
@@ -62,7 +62,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
 
 
 async def test_landing_screen_offers_both_modes(env: dict[str, Path]) -> None:
-    app = SzSwapApp()
+    app = SwapSZApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         assert isinstance(app.screen, HomeScreen)
@@ -79,7 +79,7 @@ async def test_landing_screen_offers_both_modes(env: dict[str, Path]) -> None:
 
 
 async def test_landing_accounts_returns_to_menu(env: dict[str, Path]) -> None:
-    app = SzSwapApp()
+    app = SwapSZApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         await pilot.press("a")
@@ -96,7 +96,7 @@ async def test_landing_accounts_returns_to_menu(env: dict[str, Path]) -> None:
 
 
 async def test_dashboard_escape_opens_the_menu(env: dict[str, Path]) -> None:
-    app = SzSwapApp(initial_mode="providers")
+    app = SwapSZApp(initial_mode="providers")
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         assert not isinstance(app.screen, HomeScreen)
@@ -106,7 +106,7 @@ async def test_dashboard_escape_opens_the_menu(env: dict[str, Path]) -> None:
 
 
 async def test_menu_keys_do_not_trigger_provider_actions(env: dict[str, Path]) -> None:
-    app = SzSwapApp()
+    app = SwapSZApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         assert isinstance(app.screen, HomeScreen)
@@ -130,7 +130,7 @@ async def test_landing_summary_shows_active_accounts(env: dict[str, Path]) -> No
     _write_codex_auth(env["codex"], "work@example.com", "acc-work")
     capture_account("codex", "work")
 
-    app = SzSwapApp()
+    app = SwapSZApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         assert isinstance(app.screen, HomeScreen)
@@ -148,13 +148,13 @@ def test_cli_ui_accepts_mode() -> None:
 
 async def test_sessions_shortcut_and_search(env, monkeypatch):
     from textual.widgets import DataTable, Input
-    from szswap.codex.sessions import CodexSession
-    import szswap.ui.sessions as view
+    from swapsz.codex.sessions import CodexSession
+    import swapsz.ui.sessions as view
 
     item = CodexSession("11111111-2222-3333-4444-555555555555", env["tmp"] / "a.jsonl",
                         str(Path.cwd()), None, 1000, 1024, None, None, "office", False, "Refactor")
     monkeypatch.setattr(view, "list_codex_sessions", lambda **kw: [item])
-    app = SzSwapApp()
+    app = SwapSZApp()
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.press("s")
         await pilot.pause()

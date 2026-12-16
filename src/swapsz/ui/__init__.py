@@ -1,0 +1,1 @@
+"""ui integration for swapsz."""

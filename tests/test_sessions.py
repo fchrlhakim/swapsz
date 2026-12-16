@@ -9,10 +9,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from szswap.codex import sessions
-from szswap.accounts import capture_account
-from szswap.cli import main
-from szswap.codex.sessions import SessionError, list_codex_sessions, resume_codex_session
+from swapsz.codex import sessions
+from swapsz.accounts import capture_account
+from swapsz.cli import main
+from swapsz.codex.sessions import SessionError, list_codex_sessions, resume_codex_session
 
 
 def _jwt(claims: dict) -> str:
@@ -159,7 +159,7 @@ def test_cli_sessions_lists_uuids(
 
 
 def test_resume_selects_from_nearest_project(env, monkeypatch, capsys):
-    from szswap import cli
+    from swapsz import cli
     import sys
 
     project = env["tmp"] / "workspace"
@@ -171,7 +171,7 @@ def test_resume_selects_from_nearest_project(env, monkeypatch, capsys):
     (env["home"] / "session_index.jsonl").write_text(
         "invalid\n" + json.dumps({"id": UUID_WORK, "thread_name": "Original"})
     )
-    labels = sessions.get_szswap_dir() / "session-labels.json"
+    labels = sessions.get_swapsz_dir() / "session-labels.json"
     labels.parent.mkdir(exist_ok=True)
     labels.write_text(json.dumps({UUID_WORK: "Local label"}))
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)

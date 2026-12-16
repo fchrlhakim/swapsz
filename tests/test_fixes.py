@@ -1,4 +1,4 @@
-"""Regression tests for the issues found during the szSwap code review."""
+"""Regression tests for the issues found during the swapsz code review."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ from pathlib import Path
 import pytest
 from textual.widgets import Input
 
-from szswap import cli
-from szswap.claudecode.catalog import get_claude_model_rows
-from szswap.config import (
+from swapsz import cli
+from swapsz.claudecode.catalog import get_claude_model_rows
+from swapsz.config import (
     AppConfig,
     ConfigError,
     ProviderConfig,
@@ -22,12 +22,12 @@ from szswap.config import (
     load_secrets,
     save_config,
 )
-from szswap.claudecode.hotswap import apply_hotswap, restore_anthropic
-from szswap.claudecode.provider import prepare_isolated_profile
-from szswap.claudecode.settings import get_status
-from szswap.runtime import EngineError
-from szswap.ui.app import SzSwapApp
-from szswap.ui.confirm import ConfirmReplaceProviderModal
+from swapsz.claudecode.hotswap import apply_hotswap, restore_anthropic
+from swapsz.claudecode.provider import prepare_isolated_profile
+from swapsz.claudecode.settings import get_status
+from swapsz.runtime import EngineError
+from swapsz.ui.app import SwapSZApp
+from swapsz.ui.confirm import ConfirmReplaceProviderModal
 
 
 def _write_provider_config(path: Path, provider: ProviderConfig) -> None:
@@ -54,9 +54,9 @@ def _make_provider(**overrides: object) -> ProviderConfig:
 def test_cli_run_parses_dir_and_forwarded_args(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("SZSWAP_HOME", str(tmp_path / "szswap"))
+    monkeypatch.setenv("SWAPSZ_HOME", str(tmp_path / "swapsz"))
     monkeypatch.setenv("MY_GW_KEY", "token")
-    _write_provider_config(tmp_path / "szswap" / "config.toml", _make_provider())
+    _write_provider_config(tmp_path / "swapsz" / "config.toml", _make_provider())
 
     captured: dict[str, object] = {}
 
@@ -84,9 +84,9 @@ def test_cli_run_parses_dir_and_forwarded_args(
 def test_cli_run_reports_missing_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("SZSWAP_HOME", str(tmp_path / "szswap"))
+    monkeypatch.setenv("SWAPSZ_HOME", str(tmp_path / "swapsz"))
     monkeypatch.setenv("MY_GW_KEY", "token")
-    _write_provider_config(tmp_path / "szswap" / "config.toml", _make_provider())
+    _write_provider_config(tmp_path / "swapsz" / "config.toml", _make_provider())
 
     rc = cli.main(["run", "mygw", "--dir", str(tmp_path / "does-not-exist")])
     assert rc == 1
@@ -99,24 +99,24 @@ def test_cli_rejects_unknown_args_for_non_run_commands(capsys: pytest.CaptureFix
 
 
 def test_python_dash_m_entrypoint(tmp_path: Path) -> None:
-    env = {**os.environ, "SZSWAP_HOME": str(tmp_path / "szswap")}
+    env = {**os.environ, "SWAPSZ_HOME": str(tmp_path / "swapsz")}
     proc = subprocess.run(
-        [sys.executable, "-m", "szswap", "--help"],
+        [sys.executable, "-m", "swapsz", "--help"],
         capture_output=True,
         text=True,
         env=env,
         timeout=120,
     )
     assert proc.returncode == 0, proc.stderr
-    assert "szswap" in proc.stdout
+    assert "swapsz" in proc.stdout
 
 
 def test_cli_version_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setenv("SZSWAP_HOME", str(tmp_path / "szswap"))
+    monkeypatch.setenv("SWAPSZ_HOME", str(tmp_path / "swapsz"))
     with pytest.raises(SystemExit) as exc_info:
         cli.main(["--version"])
     assert exc_info.value.code == 0
-    assert "szswap 0.1.0" in capsys.readouterr().out
+    assert "swapsz 0.1.0" in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +180,7 @@ def test_hotswap_restore_preserves_user_previous_values(
 ) -> None:
     cdir = tmp_path / "claude"
     cdir.mkdir()
-    sdir = tmp_path / "szswap"
+    sdir = tmp_path / "swapsz"
     monkeypatch.setenv("MY_GW_KEY", "new-token")
 
     settings_path = cdir / "settings.json"
@@ -200,14 +200,14 @@ def test_hotswap_restore_preserves_user_previous_values(
     )
 
     provider = _make_provider(model_overrides={"claude-opus-5-5": "glm-5.3"})
-    apply_hotswap(provider, claude_dir=cdir, szswap_dir=sdir)
+    apply_hotswap(provider, claude_dir=cdir, swapsz_dir=sdir)
 
     swapped = json.loads(settings_path.read_text(encoding="utf-8"))
     assert swapped["env"]["ANTHROPIC_BASE_URL"] == "https://gw.example.com"
     assert swapped["env"]["ANTHROPIC_AUTH_TOKEN"] == "new-token"
     assert swapped["modelOverrides"] == {"claude-opus-5-5": "glm-5.3"}
 
-    restore_anthropic(claude_dir=cdir, szswap_dir=sdir)
+    restore_anthropic(claude_dir=cdir, swapsz_dir=sdir)
     restored = json.loads(settings_path.read_text(encoding="utf-8"))
     assert restored["env"]["ANTHROPIC_BASE_URL"] == "https://user-owned.example.com"
     assert restored["env"]["ANTHROPIC_API_KEY"] == "sk-user-owned"
@@ -222,7 +222,7 @@ def test_switching_providers_keeps_original_snapshot(
 ) -> None:
     cdir = tmp_path / "claude"
     cdir.mkdir()
-    sdir = tmp_path / "szswap"
+    sdir = tmp_path / "swapsz"
     monkeypatch.setenv("MY_GW_KEY", "token-a")
     monkeypatch.setenv("OTHER_KEY", "token-b")
 
@@ -240,13 +240,13 @@ def test_switching_providers_keeps_original_snapshot(
         auth_env="OTHER_KEY",
     )
 
-    apply_hotswap(provider_a, claude_dir=cdir, szswap_dir=sdir)
-    apply_hotswap(provider_b, claude_dir=cdir, szswap_dir=sdir)
+    apply_hotswap(provider_a, claude_dir=cdir, swapsz_dir=sdir)
+    apply_hotswap(provider_b, claude_dir=cdir, swapsz_dir=sdir)
     after_b = json.loads(settings_path.read_text(encoding="utf-8"))
     assert after_b["env"]["ANTHROPIC_BASE_URL"] == "https://other.example.com"
     assert after_b["env"]["ANTHROPIC_API_KEY"] == "token-b"
 
-    restore_anthropic(claude_dir=cdir, szswap_dir=sdir)
+    restore_anthropic(claude_dir=cdir, swapsz_dir=sdir)
     restored = json.loads(settings_path.read_text(encoding="utf-8"))
     assert restored["env"]["ANTHROPIC_BASE_URL"] == "https://user-owned.example.com"
     assert "ANTHROPIC_API_KEY" not in restored["env"]
@@ -255,7 +255,7 @@ def test_switching_providers_keeps_original_snapshot(
 def test_restore_without_settings_file_does_not_create_it(tmp_path: Path) -> None:
     cdir = tmp_path / "claude"
     cdir.mkdir()
-    restore_anthropic(claude_dir=cdir, szswap_dir=tmp_path / "szswap")
+    restore_anthropic(claude_dir=cdir, swapsz_dir=tmp_path / "swapsz")
     assert not (cdir / "settings.json").exists()
 
 
@@ -270,7 +270,7 @@ def test_hotswap_settings_file_is_owner_only(
     settings_path.write_text("{}\n", encoding="utf-8")
     settings_path.chmod(0o644)
 
-    apply_hotswap(_make_provider(), claude_dir=cdir, szswap_dir=tmp_path / "szswap")
+    apply_hotswap(_make_provider(), claude_dir=cdir, swapsz_dir=tmp_path / "swapsz")
     assert stat.S_IMODE(settings_path.stat().st_mode) == 0o600
 
 
@@ -281,7 +281,7 @@ def test_profile_link_never_deletes_non_empty_directory(
     (cdir / "skills").mkdir(parents=True)
     (cdir / "skills" / "source.md").write_text("source", encoding="utf-8")
 
-    sdir = tmp_path / "szswap"
+    sdir = tmp_path / "swapsz"
     profile_skills = sdir / "profiles" / "mygw" / "skills"
     profile_skills.mkdir(parents=True)
     (profile_skills / "user-file.md").write_text("mine", encoding="utf-8")
@@ -293,7 +293,7 @@ def test_profile_link_never_deletes_non_empty_directory(
             provider,
             AppConfig(providers={"mygw": provider}),
             claude_dir=cdir,
-            szswap_dir=sdir,
+            swapsz_dir=sdir,
         )
     assert (profile_skills / "user-file.md").read_text(encoding="utf-8") == "mine"
 
@@ -305,7 +305,7 @@ def test_profile_link_replaces_stale_symlink(
     (cdir / "skills").mkdir(parents=True)
     (cdir / "skills" / "source.md").write_text("source", encoding="utf-8")
 
-    sdir = tmp_path / "szswap"
+    sdir = tmp_path / "swapsz"
     profile_skills = sdir / "profiles" / "mygw" / "skills"
     stale = tmp_path / "stale"
     stale.mkdir()
@@ -318,7 +318,7 @@ def test_profile_link_replaces_stale_symlink(
         provider,
         AppConfig(providers={"mygw": provider}),
         claude_dir=cdir,
-        szswap_dir=sdir,
+        swapsz_dir=sdir,
     )
     assert (profile_dir / "skills" / "source.md").read_text(encoding="utf-8") == "source"
 
@@ -331,11 +331,11 @@ def test_profile_link_replaces_stale_symlink(
 async def test_add_existing_provider_id_requires_confirmation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    szswap_home = tmp_path / "szswap"
+    swapsz_home = tmp_path / "swapsz"
     claude_dir = tmp_path / "claude"
     claude_dir.mkdir()
-    monkeypatch.setenv("SZSWAP_HOME", str(szswap_home))
-    monkeypatch.setenv("SZSWAP_CLAUDE_DIR", str(claude_dir))
+    monkeypatch.setenv("SWAPSZ_HOME", str(swapsz_home))
+    monkeypatch.setenv("SWAPSZ_CLAUDE_DIR", str(claude_dir))
     monkeypatch.setenv("MY_GW_KEY", "token")
 
     save_config(
@@ -363,7 +363,7 @@ async def test_add_existing_provider_id_requires_confirmation(
         await pilot.click("#btn-save")
         await pilot.pause()
 
-    app = SzSwapApp(initial_mode="providers")
+    app = SwapSZApp(initial_mode="providers")
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
 
@@ -396,7 +396,7 @@ def test_restore_requires_valid_snapshot(tmp_path, state):
     if state is not None:
         (tmp_path / "state.json").write_text(state)
     with pytest.raises(EngineError):
-        restore_anthropic(claude_dir=tmp_path, szswap_dir=tmp_path)
+        restore_anthropic(claude_dir=tmp_path, swapsz_dir=tmp_path)
     assert settings.read_text() == original
 
 

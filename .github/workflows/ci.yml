@@ -32,8 +32,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: npm install -g .
-      - run: szswap --help
-      - run: szswap providers
+      - run: swapsz --help
+      - run: swapsz providers
 
   build:
     name: build wheel, sdist and npm tarball
@@ -51,4 +51,4 @@ jobs:
           name: dist
           path: |
             dist/*
-            szswap-*.tgz
+            swapsz-*.tgz

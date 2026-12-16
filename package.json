@@ -1,5 +1,5 @@
 {
-  "name": "szswap",
+  "name": "swapsz",
   "version": "0.1.0",
   "description": "Provider & account switcher for Claude Code, Codex and Antigravity",
   "license": "MIT",
@@ -21,19 +21,19 @@
     "model-switcher"
   ],
   "bin": {
-    "szswap": "npm/bin/szswap.js"
+    "swapsz": "npm/bin/swapsz.js"
   },
   "files": [
-    "npm/bin/szswap.js",
+    "npm/bin/swapsz.js",
     "npm/lib/bootstrap.js",
     "npm/install.js",
-    "src/szswap/**/*.py",
+    "src/swapsz/**/*.py",
     "pyproject.toml",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "szswap-setup": "node npm/install.js"
+    "swapsz-setup": "node npm/install.js"
   },
   "engines": {
     "node": ">=18"

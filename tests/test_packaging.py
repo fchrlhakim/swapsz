@@ -19,11 +19,11 @@ def _package_json() -> dict:
 
 def test_python_metadata_is_installable() -> None:
     project = _pyproject()["project"]
-    assert project["name"] == "szswap"
+    assert project["name"] == "swapsz"
     assert project["requires-python"] == ">=3.12"
     assert project["readme"] == "README.md"
     assert project["license-files"] == ["LICENSE"]
-    assert project["scripts"]["szswap"] == "szswap.cli:main"
+    assert project["scripts"]["swapsz"] == "swapsz.cli:main"
     assert (ROOT / "README.md").is_file()
     assert (ROOT / "LICENSE").is_file()
 
@@ -47,12 +47,12 @@ def test_npm_wrapper_files_exist() -> None:
     # The bin shim bootstraps lazily instead.
     assert "postinstall" not in package.get("scripts", {})
     assert "prepare" not in package.get("scripts", {})
-    assert package["scripts"]["szswap-setup"] == "node npm/install.js"
+    assert package["scripts"]["swapsz-setup"] == "node npm/install.js"
     assert (ROOT / "npm" / "install.js").is_file()
 
 
 def test_npm_tarball_never_ships_pycache() -> None:
-    """`files` uses an explicit ``src/szswap/**/*.py`` glob for this reason."""
+    """`files` uses an explicit ``src/swapsz/**/*.py`` glob for this reason."""
     files = _package_json()["files"]
-    assert "src/szswap/**/*.py" in files
-    assert "src/szswap" not in files
+    assert "src/swapsz/**/*.py" in files
+    assert "src/swapsz" not in files

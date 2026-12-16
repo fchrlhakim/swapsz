@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 from textual.widgets import Input, Select
 
-from szswap.cli import _parse_run_argv
-from szswap.config import (
+from swapsz.cli import _parse_run_argv
+from swapsz.config import (
     AppConfig,
     ConfigError,
     ProviderConfig,
@@ -18,9 +18,9 @@ from szswap.config import (
     save_config,
     validate_permission_mode,
 )
-from szswap.claudecode.hotswap import apply_hotswap, restore_anthropic
-from szswap.claudecode.provider import build_launch_spec
-from szswap.ui.app import SzSwapApp
+from swapsz.claudecode.hotswap import apply_hotswap, restore_anthropic
+from swapsz.claudecode.provider import build_launch_spec
+from swapsz.ui.app import SwapSZApp
 
 
 def _provider(**overrides: object) -> ProviderConfig:
@@ -84,7 +84,7 @@ def test_launch_appends_provider_permission_mode(
         AppConfig(providers={"seiz": provider}),
         cwd=tmp_path,
         claude_dir=cdir,
-        szswap_dir=tmp_path / "szswap",
+        swapsz_dir=tmp_path / "swapsz",
     )
     assert spec.command == [
         "/usr/bin/claude",
@@ -112,7 +112,7 @@ def test_launch_does_not_duplicate_user_permission_mode(
         cwd=tmp_path,
         claude_args=["--permission-mode", "plan"],
         claude_dir=cdir,
-        szswap_dir=tmp_path / "szswap",
+        swapsz_dir=tmp_path / "swapsz",
     )
     assert spec.command.count("--permission-mode") == 1
     assert spec.command[-2:] == ["--permission-mode", "plan"]
@@ -130,7 +130,7 @@ def test_hotswap_sets_and_restores_default_mode(
     monkeypatch.setenv("SZ_API_KEY", "token")
     cdir = tmp_path / "claude"
     cdir.mkdir()
-    sdir = tmp_path / "szswap"
+    sdir = tmp_path / "swapsz"
     settings_path = cdir / "settings.json"
     settings_path.write_text(
         json.dumps(
@@ -144,7 +144,7 @@ def test_hotswap_sets_and_restores_default_mode(
     apply_hotswap(
         _provider(permission_mode="bypassPermissions"),
         claude_dir=cdir,
-        szswap_dir=sdir,
+        swapsz_dir=sdir,
     )
     swapped = json.loads(settings_path.read_text(encoding="utf-8"))
     assert swapped["permissions"] == {
@@ -152,7 +152,7 @@ def test_hotswap_sets_and_restores_default_mode(
         "defaultMode": "bypassPermissions",
     }
 
-    restore_anthropic(claude_dir=cdir, szswap_dir=sdir)
+    restore_anthropic(claude_dir=cdir, swapsz_dir=sdir)
     restored = json.loads(settings_path.read_text(encoding="utf-8"))
     assert restored["permissions"] == {
         "allow": ["Bash(git status)"],
@@ -166,25 +166,25 @@ def test_hotswap_adds_and_removes_permissions_block(
     monkeypatch.setenv("SZ_API_KEY", "token")
     cdir = tmp_path / "claude"
     cdir.mkdir()
-    sdir = tmp_path / "szswap"
+    sdir = tmp_path / "swapsz"
     settings_path = cdir / "settings.json"
     settings_path.write_text("{}", encoding="utf-8")
 
     apply_hotswap(
         _provider(permission_mode="bypassPermissions"),
         claude_dir=cdir,
-        szswap_dir=sdir,
+        swapsz_dir=sdir,
     )
     swapped = json.loads(settings_path.read_text(encoding="utf-8"))
     assert swapped["permissions"] == {"defaultMode": "bypassPermissions"}
 
-    restore_anthropic(claude_dir=cdir, szswap_dir=sdir)
+    restore_anthropic(claude_dir=cdir, swapsz_dir=sdir)
     restored = json.loads(settings_path.read_text(encoding="utf-8"))
     assert "permissions" not in restored
 
 
 async def test_editor_saves_permission_mode(tmp_path: Path) -> None:
-    app = SzSwapApp(initial_mode="providers")
+    app = SwapSZApp(initial_mode="providers")
     async with app.run_test(size=(140, 48)) as pilot:
         await pilot.pause()
         await pilot.click("#btn-add")
@@ -202,7 +202,7 @@ async def test_editor_saves_permission_mode(tmp_path: Path) -> None:
     assert load_config().providers["seiz"].permission_mode == "bypassPermissions"
 
     # Switching back to "inherit" must clear it.
-    app = SzSwapApp(initial_mode="providers")
+    app = SwapSZApp(initial_mode="providers")
     async with app.run_test(size=(140, 48)) as pilot:
         await pilot.pause()
         await pilot.press("enter")
@@ -225,7 +225,7 @@ def test_hotswap_leaves_permissions_untouched_when_inheriting(
     original = {"permissions": {"allow": ["Read"], "defaultMode": "plan"}}
     settings_path.write_text(json.dumps(original), encoding="utf-8")
 
-    apply_hotswap(_provider(), claude_dir=cdir, szswap_dir=tmp_path / "szswap")
+    apply_hotswap(_provider(), claude_dir=cdir, swapsz_dir=tmp_path / "swapsz")
     swapped = json.loads(settings_path.read_text(encoding="utf-8"))
     assert swapped["permissions"] == original["permissions"]
 

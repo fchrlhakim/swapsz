@@ -12,8 +12,8 @@ import httpx
 import pytest
 from textual.widgets import Input, Static
 
-from szswap import cli
-from szswap.config import (
+from swapsz import cli
+from swapsz.config import (
     AppConfig,
     ConfigError,
     ProviderConfig,
@@ -29,10 +29,10 @@ from szswap.config import (
     save_config,
     save_secret,
 )
-from szswap.claudecode.hotswap import apply_hotswap, restore_anthropic
-from szswap.claudecode.provider import build_launch_spec
-from szswap.fetcher import FetchResult, fetch_models_async
-from szswap.ui.app import SzSwapApp
+from swapsz.claudecode.hotswap import apply_hotswap, restore_anthropic
+from swapsz.claudecode.provider import build_launch_spec
+from swapsz.fetcher import FetchResult, fetch_models_async
+from swapsz.ui.app import SwapSZApp
 
 TEST_KEY = "ah-test-key-0123456789abcdef"
 
@@ -82,7 +82,7 @@ def test_environment_variable_wins_over_stored_secret(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     save_secret("SZ_API_KEY", "from-store", path=tmp_path / "secrets.json")
-    monkeypatch.setattr("szswap.config.get_secrets_path", lambda: tmp_path / "secrets.json")
+    monkeypatch.setattr("swapsz.config.get_secrets_path", lambda: tmp_path / "secrets.json")
     monkeypatch.setenv("SZ_API_KEY", "from-env")
 
     assert resolve_env_var("SZ_API_KEY") == "from-env"
@@ -124,11 +124,11 @@ def test_mode_a_uses_stored_secret_without_writing_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("SZ_API_KEY", raising=False)
-    monkeypatch.setattr("szswap.config.get_secrets_path", lambda: tmp_path / "secrets.json")
-    monkeypatch.setattr("szswap.claudecode.provider.get_szswap_dir", lambda: tmp_path / "szswap")
-    monkeypatch.setattr("szswap.claudecode.provider.get_claude_dir", lambda: tmp_path / "claude")
+    monkeypatch.setattr("swapsz.config.get_secrets_path", lambda: tmp_path / "secrets.json")
+    monkeypatch.setattr("swapsz.claudecode.provider.get_swapsz_dir", lambda: tmp_path / "swapsz")
+    monkeypatch.setattr("swapsz.claudecode.provider.get_claude_dir", lambda: tmp_path / "claude")
     monkeypatch.setattr(
-        "szswap.claudecode.provider._resolve_claude_executable", lambda: "/usr/bin/claude"
+        "swapsz.claudecode.provider._resolve_claude_executable", lambda: "/usr/bin/claude"
     )
     (tmp_path / "claude").mkdir()
     save_secret("SZ_API_KEY", TEST_KEY, path=tmp_path / "secrets.json")
@@ -152,14 +152,14 @@ def test_mode_b_uses_stored_secret_and_restores(
     settings_path.write_text(
         json.dumps({"env": {"ANTHROPIC_API_KEY": "sk-user-own"}}), encoding="utf-8"
     )
-    monkeypatch.setattr("szswap.config.get_secrets_path", lambda: tmp_path / "secrets.json")
+    monkeypatch.setattr("swapsz.config.get_secrets_path", lambda: tmp_path / "secrets.json")
     save_secret("SZ_API_KEY", TEST_KEY, path=tmp_path / "secrets.json")
 
-    apply_hotswap(_provider(), claude_dir=claude_dir, szswap_dir=tmp_path / "szswap")
+    apply_hotswap(_provider(), claude_dir=claude_dir, swapsz_dir=tmp_path / "swapsz")
     swapped = json.loads(settings_path.read_text(encoding="utf-8"))
     assert swapped["env"]["ANTHROPIC_AUTH_TOKEN"] == TEST_KEY
 
-    restore_anthropic(claude_dir=claude_dir, szswap_dir=tmp_path / "szswap")
+    restore_anthropic(claude_dir=claude_dir, swapsz_dir=tmp_path / "swapsz")
     restored = json.loads(settings_path.read_text(encoding="utf-8"))
     assert restored["env"] == {"ANTHROPIC_API_KEY": "sk-user-own"}
 
@@ -173,7 +173,7 @@ async def test_ui_accepts_pasted_key_and_stores_it(tmp_path: Path) -> None:
     claude_dir = tmp_path / "claude"
     claude_dir.mkdir()
 
-    app = SzSwapApp(initial_mode="providers")
+    app = SwapSZApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.click("#btn-add")
@@ -195,7 +195,7 @@ async def test_ui_accepts_pasted_key_and_stores_it(tmp_path: Path) -> None:
     assert get_secrets_path().exists()
 
     # Re-opening the editor shows that a key is already stored.
-    app = SzSwapApp(initial_mode="providers")
+    app = SwapSZApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.press("enter")
@@ -208,7 +208,7 @@ async def test_deleting_provider_removes_its_stored_key(tmp_path: Path) -> None:
     save_secret("SZ_API_KEY", TEST_KEY)
     save_config(AppConfig(default_provider="seiz", providers={"seiz": _provider()}))
 
-    app = SzSwapApp(initial_mode="providers")
+    app = SwapSZApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.click("#btn-delete")
@@ -237,7 +237,7 @@ async def test_fetch_uses_key_typed_before_saving(tmp_path: Path) -> None:
             status_code=200,
         )
 
-    app = SzSwapApp(fetch_fn=fake_fetch, initial_mode="providers")
+    app = SwapSZApp(fetch_fn=fake_fetch, initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.click("#btn-add")
@@ -271,7 +271,7 @@ async def test_renaming_env_var_migrates_stored_key(tmp_path: Path) -> None:
     save_secret("SZ_API_KEY", TEST_KEY)
     save_config(AppConfig(default_provider="seiz", providers={"seiz": _provider()}))
 
-    app = SzSwapApp(initial_mode="providers")
+    app = SwapSZApp(initial_mode="providers")
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause()
         await pilot.press("enter")
@@ -320,7 +320,7 @@ def test_cli_key_set_and_clear(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_broken_secrets_are_never_overwritten(tmp_path):
-    from szswap.config import ConfigError
+    from swapsz.config import ConfigError
     path = tmp_path / "secrets.json"
     path.write_text("{invalid")
     with pytest.raises(ConfigError):

@@ -10,15 +10,15 @@ from pathlib import Path
 import pytest
 from textual.widgets import DataTable, Input, Select
 
-from szswap import cli
-from szswap.codex import provider as engine
-from szswap.config import AppConfig, ConfigError, ProviderConfig, load_config, save_config
-from szswap.fetcher import FetchResult
-from szswap.claudecode.hotswap import apply_hotswap
-from szswap.claudecode.provider import build_launch_spec
-from szswap.codex.provider import build_codex_launch_spec, write_codex_profile_config
-from szswap.runtime import EngineError
-from szswap.ui.app import SzSwapApp
+from swapsz import cli
+from swapsz.codex import provider as engine
+from swapsz.config import AppConfig, ConfigError, ProviderConfig, load_config, save_config
+from swapsz.fetcher import FetchResult
+from swapsz.claudecode.hotswap import apply_hotswap
+from swapsz.claudecode.provider import build_launch_spec
+from swapsz.codex.provider import build_codex_launch_spec, write_codex_profile_config
+from swapsz.runtime import EngineError
+from swapsz.ui.app import SwapSZApp
 
 TOKEN = "sk-router-secret"
 
@@ -44,7 +44,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     (real_home / "config.toml").write_text('model = "real"\n', encoding="utf-8")
     (real_home / "auth.json").write_text('{"tokens": {}}', encoding="utf-8")
     monkeypatch.setenv("CODEX_HOME", str(real_home))
-    monkeypatch.setenv("SZSWAP_HOME", str(tmp_path / "szswap"))
+    monkeypatch.setenv("SWAPSZ_HOME", str(tmp_path / "swapsz"))
     monkeypatch.setenv("ROUTER_KEY", TOKEN)
     monkeypatch.setattr(
         engine.shutil, "which", lambda name: "/usr/bin/codex" if name.startswith("codex") else None
@@ -77,23 +77,23 @@ def test_codex_launch_writes_only_the_profile(env: dict[str, Path]) -> None:
     assert (real / "config.toml").read_text(encoding="utf-8") == before_config
     assert (real / "auth.json").read_text(encoding="utf-8") == before_auth
 
-    profile = env["tmp"] / "szswap" / "profiles" / "codex" / "router"
+    profile = env["tmp"] / "swapsz" / "profiles" / "codex" / "router"
     assert spec.profile_dir == profile
     config = tomllib.loads((profile / "config.toml").read_text(encoding="utf-8"))
-    assert config["model_provider"] == "szswap_router"
+    assert config["model_provider"] == "swapsz_router"
     assert config["model"] == "gpt-5.5"
-    block = config["model_providers"]["szswap_router"]
+    block = config["model_providers"]["swapsz_router"]
     assert block == {
         "name": "My Router",
         "base_url": "https://router.example.com/v1",
-        "env_key": "SZSWAP_CODEX_ROUTER_API_KEY",
+        "env_key": "SWAPSZ_CODEX_ROUTER_API_KEY",
         "wire_api": "responses",
     }
     assert config["cli_auth_credentials_store"] == "file"
 
     # Child environment: isolated home, key injected, overrides stripped.
     assert spec.env["CODEX_HOME"] == str(profile)
-    assert spec.env["SZSWAP_CODEX_ROUTER_API_KEY"] == TOKEN
+    assert spec.env["SWAPSZ_CODEX_ROUTER_API_KEY"] == TOKEN
     assert "OPENAI_API_KEY" not in spec.env
     assert "CODEX_API_KEY" not in spec.env
     assert "CODEX_SQLITE_HOME" not in spec.env
@@ -158,7 +158,7 @@ def test_codex_model_mapping_builds_a_catalog(
     )
     spec = build_codex_launch_spec(provider, cwd=env["tmp"])
 
-    profile = env["tmp"] / "szswap" / "profiles" / "codex" / "router"
+    profile = env["tmp"] / "swapsz" / "profiles" / "codex" / "router"
     config = tomllib.loads((profile / "config.toml").read_text(encoding="utf-8"))
     assert config["model"] == "gpt-5.5"
     assert config["model_catalog_json"] == str((profile / "models.json").resolve())
@@ -250,7 +250,7 @@ def test_cli_providers_shows_target(
 async def test_editor_saves_a_codex_provider(
     env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from szswap.ui import editor as tui_module
+    from swapsz.ui import editor as tui_module
 
     monkeypatch.setattr(
         tui_module,
@@ -271,7 +271,7 @@ async def test_editor_saves_a_codex_provider(
             status_code=200,
         )
 
-    app = SzSwapApp(fetch_fn=fake_fetch, initial_mode="providers")
+    app = SwapSZApp(fetch_fn=fake_fetch, initial_mode="providers")
     async with app.run_test(size=(150, 50)) as pilot:
         await pilot.pause()
         await pilot.click("#btn-add")

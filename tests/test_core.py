@@ -1,4 +1,4 @@
-"""Unit tests for szSwap core modules: catalog, config, fetcher, and engine."""
+"""Unit tests for swapsz core modules: catalog, config, fetcher, and engine."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-import szswap
-from szswap.claudecode.catalog import DEFAULT_CLAUDE_MODELS, get_claude_model_rows
-from szswap.config import (
+import swapsz
+from swapsz.claudecode.catalog import DEFAULT_CLAUDE_MODELS, get_claude_model_rows
+from swapsz.config import (
     AppConfig,
     ConfigError,
     ProviderConfig,
@@ -22,11 +22,11 @@ from szswap.config import (
     validate_env_var_name,
     validate_provider_id,
 )
-from szswap.claudecode.hotswap import apply_hotswap, restore_anthropic
-from szswap.claudecode.provider import build_launch_spec, prepare_isolated_profile
-from szswap.claudecode.settings import MANAGED_ENV_KEYS, get_status, read_claude_account_readonly
-from szswap.runtime import EngineError
-from szswap.fetcher import (
+from swapsz.claudecode.hotswap import apply_hotswap, restore_anthropic
+from swapsz.claudecode.provider import build_launch_spec, prepare_isolated_profile
+from swapsz.claudecode.settings import MANAGED_ENV_KEYS, get_status, read_claude_account_readonly
+from swapsz.runtime import EngineError
+from swapsz.fetcher import (
     FetchError,
     build_models_url,
     fetch_models_async,
@@ -40,7 +40,7 @@ from szswap.fetcher import (
 
 
 def test_package_version() -> None:
-    assert szswap.__version__ == "0.1.0"
+    assert swapsz.__version__ == "0.1.0"
 
 
 def test_catalog_rows_include_active_and_custom_overrides() -> None:
@@ -341,7 +341,7 @@ def test_mode_a_profile_isolation_and_launch_spec(
     )
     cfg = AppConfig(share_projects_history=True, providers={"mygw": provider})
 
-    profile_dir = prepare_isolated_profile(provider, cfg, claude_dir=cdir, szswap_dir=sdir)
+    profile_dir = prepare_isolated_profile(provider, cfg, claude_dir=cdir, swapsz_dir=sdir)
     assert profile_dir == sdir / "profiles" / "mygw"
 
     # Zero OAuth / auth files copied or linked.
@@ -373,7 +373,7 @@ def test_mode_a_profile_isolation_and_launch_spec(
         cwd=tmp_path,
         claude_args=["-p", "hello"],
         claude_dir=cdir,
-        szswap_dir=sdir,
+        swapsz_dir=sdir,
     )
     assert spec.env["CLAUDE_CONFIG_DIR"] == str(profile_dir)
     assert spec.env["ANTHROPIC_BASE_URL"] == "https://api.example.com"
@@ -389,7 +389,7 @@ def test_mode_a_profile_isolation_and_launch_spec(
         cwd=tmp_path,
         claude_args=["--model", "claude-sonnet-5-5"],
         claude_dir=cdir,
-        szswap_dir=sdir,
+        swapsz_dir=sdir,
     )
     assert spec_custom.command == ["/usr/bin/claude", "--model", "claude-sonnet-5-5"]
 
@@ -410,7 +410,7 @@ def test_mode_a_fails_closed_when_token_missing(
     )
     cfg = AppConfig(providers={"other": provider})
     with pytest.raises(EngineError, match="MISSING_PROVIDER_KEY"):
-        prepare_isolated_profile(provider, cfg, claude_dir=cdir, szswap_dir=sdir)
+        prepare_isolated_profile(provider, cfg, claude_dir=cdir, swapsz_dir=sdir)
 
 
 def test_mode_b_hotswap_and_restore_anthropic_preserve_unrelated_settings(
@@ -437,7 +437,7 @@ def test_mode_b_hotswap_and_restore_anthropic_preserve_unrelated_settings(
     assert initial_status.claude_default_model == "claude-opus-5-5"
 
     # Apply Mode B hotswap.
-    apply_hotswap(provider, claude_dir=cdir, szswap_dir=sdir)
+    apply_hotswap(provider, claude_dir=cdir, swapsz_dir=sdir)
     swapped = json.loads((cdir / "settings.json").read_text(encoding="utf-8"))
     assert swapped["model"] == "claude-opus-5-5"
     assert swapped["permissions"] == {"allow": ["Bash(git status)"]}
@@ -459,7 +459,7 @@ def test_mode_b_hotswap_and_restore_anthropic_preserve_unrelated_settings(
     assert proxy_status.model_overrides == {"claude-opus-5-5": "glm-5.3"}
 
     # Restore default Anthropic settings: original values come back exactly.
-    restore_anthropic(claude_dir=cdir, szswap_dir=sdir)
+    restore_anthropic(claude_dir=cdir, swapsz_dir=sdir)
     restored = json.loads((cdir / "settings.json").read_text(encoding="utf-8"))
     assert restored["model"] == "claude-opus-5-5"
     assert restored["permissions"] == {"allow": ["Bash(git status)"]}
