@@ -110,12 +110,38 @@ python -m swapsz status
 
 ### npm / bun
 
+Install Python 3.12+ first. For npm, use Node.js 18 or newer.
+Check the public [npm package](https://www.npmjs.com/package/swapsz) before installing.
+
 ```bash
-npm install -g .        # from a checkout
-bun add -g .
-npx swapsz --help       # without installing globally
-bunx swapsz --help
+npm view swapsz dist-tags.latest --prefer-online
 ```
+
+If you see **`0.0.0-stage`**, npm is serving a placeholder without the CLI.
+Use the [GitHub install](#install-from-github) while the release is pending.
+If npm returns `E404`, check the registry URL and try again later.
+
+Once `latest` points to a release such as `0.1.0`, install and verify it.
+
+```bash
+npm install -g swapsz
+swapsz --version
+swapsz
+```
+
+With Bun, run `bun add -g swapsz`. To try the published CLI without a global
+install, run `npx swapsz --help` or `bunx swapsz --help`.
+
+#### Install from GitHub
+
+```bash
+npm install -g git+https://github.com/fchrlhakim/swapsz.git
+swapsz --version
+```
+
+From a local checkout, run `npm install -g .` or `bun add -g .`.
+
+#### First run
 
 The npm/bun package is a thin wrapper around the Python program: it creates a
 private virtualenv at `~/.szswap/swapsz-venv` (override with `SWAPSZ_VENV`), installs
@@ -675,8 +701,12 @@ cached_models = []
 ## Updating
 
 ```bash
-# npm / bun installs
-npm install -g git+https://github.com/fchrlhakim/swapsz.git   # or: npm install -g swapsz
+# Registry installs (once latest points to a public release)
+npm install -g swapsz@latest
+bun add -g swapsz@latest
+
+# GitHub installs
+npm install -g git+https://github.com/fchrlhakim/swapsz.git
 bun add -g   git+https://github.com/fchrlhakim/swapsz.git
 
 # Python tool installs
@@ -719,20 +749,57 @@ pytest -q
 
 ## Releasing
 
-The version in `pyproject.toml` and `package.json` must match the tag.
+### Verify an npm release
+
+After publishing, check both the intended version and the default install tag.
+For example, for the first release run
 
 ```bash
-# bump both version fields, then:
-git tag v0.1.0 && git push origin v0.1.0
+npm view swapsz@0.1.0 version dist.shasum --prefer-online
+npm view swapsz dist-tags.latest --prefer-online
 ```
 
-`.github/workflows/release.yml` builds the wheel/sdist and publishes them to
-PyPI (trusted publishing, `release` environment) and the npm wrapper to npm.
-Setup required for the first release:
+Compare the shasum with the publish output. For a stable release, both version
+checks should report the intended version. A processing notice can appear
+before the registry serves the package.
 
-- PyPI: add a trusted publisher for this repo with environment `release`.
-- npm: add an `NPM_TOKEN` repository secret.
-- Also bump `version` in `package.json` — the workflow fails if they diverge.
+If `latest` is `0.0.0-stage`, sign in to npmjs.com as a maintainer and open
+**Account Settings → Staged Packages**. If the intended version is listed,
+review its contents and source, click **Approve**, and complete 2FA.
+Repeat the registry checks. If no entry appears, check the publish logs and
+package status before retrying. Avoid republishing or bumping the version
+just to clear a placeholder. See [npm staged publishing](https://docs.npmjs.com/staged-publishing/).
+
+### Release a new version through GitHub Actions
+
+Pushing a `v*` tag triggers [release.yml](.github/workflows/release.yml) for
+**both npm and PyPI**. A push to `main` alone does not publish anything.
+Do not tag a version already published manually to npm.
+
+- The npm job currently reads the GitHub Actions secret `NPM_TOKEN`.
+  It has no npm OIDC configuration.
+- The PyPI job uses trusted publishing with the GitHub environment `release`.
+
+For a new release, update `package.json`, `pyproject.toml` and
+`src/swapsz/__init__.py` together. Refresh `uv.lock` with `uv lock`.
+The workflow checks the tag against `pyproject.toml` only. Run the tests
+and inspect the npm package before committing the version changes.
+
+```bash
+uv run --extra dev pytest -q
+npm pack --dry-run
+```
+
+From the tested release commit on `main`, push the matching tag once both
+publishing jobs are configured.
+
+```bash
+git push origin main
+tag="v$(node -p "require('./package.json').version")"
+git tag "$tag" && git push origin "$tag"
+```
+
+Check both jobs in GitHub Actions, then verify the npm release as above.
 
 ## License
 
