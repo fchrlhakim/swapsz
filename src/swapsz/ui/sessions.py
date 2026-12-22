@@ -180,7 +180,11 @@ class SessionsScreen(Screen[None]):
     def _filter_sessions(self) -> None:
         previous = self._selected_session()
         query = self.query_one("#acc-session-search", Input).value
-        self._sessions = [s for s in self._available if s.matches(query)]
+        matched = [s for s in self._available if s.matches(query)]
+        unique: dict[str, object] = {}
+        for item in matched:
+            unique.setdefault(item.uuid, item)
+        self._sessions = list(unique.values())
         table = self.query_one("#acc-sessions-table", DataTable)
         table.clear(columns=False)
         selected_row = 0

@@ -227,3 +227,31 @@ def test_hides_metadata_only_rollout_without_deleting(env):
     path.write_text(header)
     assert list_codex_sessions() == []
     assert path.read_text() == header
+
+
+def test_duplicate_rollout_for_one_thread_is_deduped(env: dict[str, Path]) -> None:
+    home = env["home"]
+    _write_session(home, UUID_WORK, PROJECT, "acc-work", 1000.0)
+    # A revert/fork leaves another rollout file with the same thread id.
+    second = (
+        home
+        / "sessions"
+        / "2026"
+        / "12"
+        / "13"
+        / f"rollout-2026-12-13T21-00-00-{UUID_WORK}_revert.jsonl"
+    )
+    meta = {
+        "timestamp": "2026-12-13T14:00:00.000Z",
+        "type": "session_meta",
+        "payload": {"id": UUID_WORK, "cwd": PROJECT, "creator_account_id": "acc-work"},
+    }
+    second.write_text(
+        json.dumps(meta) + "\n" + json.dumps({"type": "response_item"}) + "\n"
+    )
+    os.utime(second, (3000.0, 3000.0))
+
+    listed = list_codex_sessions(limit=None)
+    assert len(listed) == 1
+    assert listed[0].uuid == UUID_WORK
+    assert listed[0].updated_at == 3000.0

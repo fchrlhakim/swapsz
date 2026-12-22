@@ -145,6 +145,7 @@ def list_codex_sessions(
 
     files.sort(key=_mtime, reverse=True)
     sessions: list[CodexSession] = []
+    seen_uuids: set[str] = set()
     for path in files:
         meta = _rollout_metadata(path)
         if meta is None:
@@ -156,8 +157,11 @@ def list_codex_sessions(
         if project and (not session_cwd or Path(session_cwd).name.casefold() != project.casefold()):
             continue
         uuid = meta.get("id") if isinstance(meta.get("id"), str) else ""
-        if not _UUID_RE.fullmatch(uuid):
+        if not _UUID_RE.fullmatch(uuid) or uuid in seen_uuids:
+            # Reverts/forked rollouts can leave several files for one thread.
+            # Files are newest-first, so the first hit is the current one.
             continue
+        seen_uuids.add(uuid)
         creator = meta.get("creator_account_id")
         creator = creator if isinstance(creator, str) and creator else None
         owner = index.get(creator) if creator else None

@@ -116,7 +116,7 @@ def test_cli_version_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsy
     with pytest.raises(SystemExit) as exc_info:
         cli.main(["--version"])
     assert exc_info.value.code == 0
-    assert "swapsz 0.1.1" in capsys.readouterr().out
+    assert "swapsz 0.1.2" in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------

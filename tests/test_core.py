@@ -40,7 +40,7 @@ from swapsz.fetcher import (
 
 
 def test_package_version() -> None:
-    assert swapsz.__version__ == "0.1.1"
+    assert swapsz.__version__ == "0.1.2"
 
 
 def test_catalog_rows_include_active_and_custom_overrides() -> None:
