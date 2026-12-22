@@ -147,7 +147,7 @@ def test_cli_ui_accepts_mode() -> None:
 
 
 async def test_sessions_shortcut_and_search(env, monkeypatch):
-    from textual.widgets import DataTable, Input
+    from textual.widgets import Button, DataTable, Input
     from swapsz.codex.sessions import CodexSession
     import swapsz.ui.sessions as view
 
@@ -160,6 +160,11 @@ async def test_sessions_shortcut_and_search(env, monkeypatch):
         await pilot.pause()
         screen = app.screen
         assert isinstance(screen, view.SessionsScreen)
+        # Sessions open on Claude Code by default; "t" switches the target.
+        assert str(screen.query_one("#btn-acc-session-target", Button).label) == "Codex"
+        await pilot.press("t")
+        await pilot.pause()
+        assert screen._target == "codex"
         search = screen.query_one("#acc-session-search", Input)
         table = screen.query_one("#acc-sessions-table", DataTable)
         await pilot.press("slash", "s", "a", "q")

@@ -506,6 +506,45 @@ def test_claude_login_runs_the_cli_then_captures(
     assert "ANTHROPIC_AUTH_TOKEN" not in seen["env"]  # type: ignore[operator]
 
 
+def test_claude_login_uses_the_browser_flow(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
+        calls.append(list(cmd))
+        _write_claude_state(env["claude"], "other@example.com", "tok", "uuid-9")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(
+        __import__("shutil"),
+        "which",
+        lambda name: "/usr/bin/claude" if name.startswith("claude") else None,
+    )
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    login_capture("claude", "other")
+
+    assert calls == [["/usr/bin/claude", "auth", "login"]]
+
+
+def test_claude_login_reports_a_failed_browser_flow(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
+        return subprocess.CompletedProcess(cmd, 1, "", "error: sign-in cancelled\n")
+
+    monkeypatch.setattr(
+        __import__("shutil"),
+        "which",
+        lambda name: "/usr/bin/claude" if name.startswith("claude") else None,
+    )
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    with pytest.raises(AccountError, match="sign-in cancelled"):
+        login_capture("claude", "other")
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -694,9 +733,21 @@ async def test_accounts_screen_opens_codex_sessions(
     env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import swapsz.ui.sessions as acc_tui
+    from swapsz.claudecode.sessions import ClaudeSession
     from swapsz.codex.sessions import CodexSession
     from swapsz.ui.app import SwapSZApp
 
+    claude_session = ClaudeSession(
+        uuid="e161f5ca-4eb7-484f-9a8b-6e629a162ba9",
+        path=env["claude"] / "projects" / "repo" / "session.jsonl",
+        cwd=str(Path.cwd()),
+        updated_at=1000.0,
+        size=4096,
+        owner_account_id="work",
+        owner_label="work",
+        owner_active=True,
+        title="Fix the tests",
+    )
     session = CodexSession(
         uuid="01a26f7d-ecc2-79b3-b2b7-cf0a120a3e73",
         path=env["codex"] / "sessions" / "rollout.jsonl",
@@ -709,8 +760,14 @@ async def test_accounts_screen_opens_codex_sessions(
         owner_label="work",
         owner_active=True,
     )
+    monkeypatch.setattr(acc_tui, "list_claude_sessions", lambda **kwargs: [claude_session])
     monkeypatch.setattr(acc_tui, "list_codex_sessions", lambda **kwargs: [session])
     resumed: list[str] = []
+    monkeypatch.setattr(
+        acc_tui,
+        "resume_claude_session",
+        lambda item, **kwargs: resumed.append(item.uuid) or 0,
+    )
     monkeypatch.setattr(
         acc_tui, "resume_codex_session", lambda item, **kwargs: resumed.append(item.uuid) or 0
     )
@@ -720,7 +777,19 @@ async def test_accounts_screen_opens_codex_sessions(
         await pilot.pause()
         screen = app.screen
 
-        assert not screen.query_one("#btn-sessions").display
+        assert screen.query_one("#btn-sessions").display
+        await pilot.click("#btn-sessions")
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, acc_tui.SessionsScreen)
+        assert screen.query_one("#acc-sessions-table", DataTable).row_count == 1
+        await pilot.click("#btn-acc-session-resume")
+        await pilot.pause()
+        app.pop_screen()
+        await pilot.pause()
+        screen = app.screen
+        assert not isinstance(screen, acc_tui.SessionsScreen)
+
         await pilot.press("2")
         await pilot.pause()
         assert screen.query_one("#sel-account-target", Select).value == "codex"
@@ -733,7 +802,10 @@ async def test_accounts_screen_opens_codex_sessions(
         await pilot.click("#btn-acc-session-resume")
         await pilot.pause()
 
-    assert resumed == ["01a26f7d-ecc2-79b3-b2b7-cf0a120a3e73"]
+    assert resumed == [
+        "e161f5ca-4eb7-484f-9a8b-6e629a162ba9",
+        "01a26f7d-ecc2-79b3-b2b7-cf0a120a3e73",
+    ]
 
 
 def test_reselecting_active_account_preserves_refreshed_credentials(env, daemon_stops):
@@ -865,3 +937,33 @@ async def test_accounts_screen_switch_anyway_when_current_is_revoked(
         await pilot.pause()
 
     assert json.loads(auth.read_text(encoding="utf-8"))["tokens"]["access_token"] == "token-work"
+
+
+async def test_accounts_screen_browser_login_runs_in_the_background(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import swapsz.ui.accounts as acc_tui
+    from swapsz.ui.accounts import AccountsScreen
+    from swapsz.ui.app import SwapSZApp
+    from textual.widgets import Button
+
+    _write_claude_state(env["claude"], "browser@example.com", "tok-browser", "uuid-77")
+    monkeypatch.setattr(
+        acc_tui,
+        "login_capture",
+        lambda target, name, **kwargs: capture_account(target, name),
+    )
+
+    app = SwapSZApp(initial_mode="accounts")
+    async with app.run_test(size=(150, 50)) as pilot:
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, AccountsScreen)
+
+        screen._run_login("claude", "browser")
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert not screen.query_one("#btn-account-login", Button).disabled
+        assert [record.account_id for record in list_accounts("claude")] == ["browser"]

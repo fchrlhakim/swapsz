@@ -1,6 +1,6 @@
 # swapsz
 
-Manage providers, accounts and local Codex sessions from one terminal.
+Manage providers, accounts and local Claude Code / Codex sessions from one terminal.
 
 - **Providers** — point a CLI or the Antigravity desktop app at an API gateway:
   Anthropic-compatible routers for Claude Code, Responses-API routers for Codex,
@@ -8,8 +8,8 @@ Manage providers, accounts and local Codex sessions from one terminal.
   per target; isolated launches.
 - **Accounts (Claude Code, Codex & Antigravity)** — save several subscription
   logins and switch between them without logging out.
-- **Codex sessions** — press `s` to search local conversations across
-  projects and accounts. Select a row to resume without typing a UUID.
+- **Sessions (Claude Code & Codex)** — press `s` to search local conversations
+  across projects and accounts. Select a row to resume without typing a UUID.
 
 | What you need | Works with | Section |
 | --- | --- | --- |
@@ -53,19 +53,19 @@ plain CLI; nothing requires hand-editing `~/.claude/settings.json` or
 - Stops the shared Codex daemon when changing accounts and warns about shell
   variables that can override a login.
 
-**Sessions — Codex**
+**Sessions — Claude Code and Codex**
 
-- **Browse every Codex rollout** from the TUI (this folder or all folders), with
-  owner account, size and full UUID. Codex's own `/resume` picker hides sessions
-  created by another account; swapsz lists them all.
-- **Resume by UUID** with one key: runs `codex --no-daemon resume <uuid>` in the
-  session's folder with the current login, or switches to the owning account
-  first if you prefer.
+- **Browse every local session** from the TUI (this folder or all folders), with
+  title, owner account, size and full UUID. The CLIs' own `/resume` pickers hide
+  sessions created by another account; swapsz lists them all.
+- **Resume by UUID** with one key: runs `claude --resume <uuid>` or
+  `codex --no-daemon resume <uuid>` in the session's folder with the current
+  login, or switches to the owning account first if you prefer.
 
 **Shared**
 
 - **Interactive TUI** (`swapsz` / `swapsz ui`) with a landing screen to choose
-  **Providers & Mapping**, **Accounts** or **Codex Sessions**.
+  **Providers & Mapping**, **Accounts** or **Sessions**.
 - **Secrets never land in `config.toml`**: provider API keys pasted in the UI go
   to `~/.szswap/secrets.json` (mode `0600`); the config only stores env var names.
 - **Atomic, owner-only storage** for settings, state, snapshots and keys.
@@ -177,7 +177,7 @@ Run `swapsz`. The landing screen asks which mode you want:
 
 - **Providers & Mapping** — API gateways and Claude model overrides;
 - **Accounts** — capture and switch saved logins.
-- **Codex Sessions** — search local projects and continue a conversation.
+- **Sessions** — search Claude Code and Codex conversations and continue one.
 
 `p` / `a` / `s` jump straight to a mode, `Esc` on the provider dashboard returns to the
 menu, and `swapsz ui --mode providers|accounts|sessions` skips the menu.
@@ -212,7 +212,7 @@ codex                             # or: codex --no-daemon
 
 ```bash
 swapsz account capture claude personal   # save the login in use now
-swapsz account login claude work          # opens claude: /login, then exit
+swapsz account login claude work          # opens the browser to sign in
 swapsz account use claude work
 ```
 
@@ -240,7 +240,7 @@ In the TUI both are under **Accounts** (or press `a` on the provider dashboard).
 | --- | --- | --- |
 | `swapsz` / `swapsz ui [--mode home\|providers\|accounts\|sessions]` | all | Launch the TUI, optionally skipping the mode menu |
 | `swapsz resume [PROJECT] [-a] [-l] [-s QUERY]` | Codex | Pick a session by number with the current login |
-| `swapsz sessions [--all] [--limit N]` | Codex | List Codex rollouts with owner account and UUID (`--all` = every folder) |
+| `swapsz sessions [--all] [--limit N]` | Codex | List Codex rollouts with owner account and UUID (`--all` = every folder); Claude Code sessions are available in the TUI |
 | `swapsz --version` | — | Print the version (useful after an update) |
 
 ### Accounts — Claude Code, Codex & Antigravity
@@ -464,27 +464,31 @@ The `*` in `swapsz account list` marks the login that is active right now.
 - On macOS the first capture may make Keychain ask for permission once. Listing
   accounts never reads the secret (active detection uses `oauthAccount`), so
   `account list` does not prompt.
-- `Add via Login…` opens `claude`, where you run `/login`; exiting captures the
-  new login. Claude Code cannot be signed in non-interactively without
-  reimplementing its OAuth flow.
+- `Add via Login…` runs the official browser flow (`claude auth login`). It does
+  not sign you out first, and there is no TUI wizard or `/login` to type. After
+  the browser finishes, the new login is captured; saved accounts stay untouched.
 - Running sessions and the IDE extension cache the login; restart them after a
   switch. macOS picks the Keychain change up after its short cache expires.
 
-### Sessions (Codex)
+### Sessions (Claude Code & Codex)
 
-Press `s` on the home screen or run `swapsz ui --mode sessions`. Press `/` in the session list to focus the
-search field to filter by project path, title, saved account or UUID. Words
-match together, ignoring case. Press Enter to focus results.
+Press `s` on the home screen or run `swapsz ui --mode sessions`. The list opens on
+Claude Code; press `t` to switch between Claude Code and Codex (opening it from
+**Accounts** uses that screen's target). Press `/` to
+focus the search field to filter by project path, title, saved account or UUID.
+Words match together, ignoring case. Press Enter to focus results.
 
-- **Resume** (`Enter` on a row) runs `codex --no-daemon resume <uuid>` in the
-  session's original folder with the login that is active now.
+- **Resume** (`Enter` on a row) runs `claude --resume <uuid>` or
+  `codex --no-daemon resume <uuid>` in the session's original folder with the
+  login that is active now.
 - **Switch & Resume** switches to the account that owns the session first.
 - **Ctrl+F** switches between all folders (default) and this project. **Ctrl+R** refreshes the list.
 
-If the session belongs to another saved account, swapsz asks whether to resume
-here (cross-account, by UUID) or switch first. If the owner is unavailable,
-the dialog offers the current login or cancellation. The panel disappears for the
-Claude Code target.
+Claude Code reads `~/.claude/projects/<project>/<session>.jsonl`; the
+`session-owner` record maps each session to a saved account. If the session
+belongs to another saved account, swapsz asks whether to resume here
+(cross-account, by UUID) or switch first. If the owner is unavailable, the
+dialog offers the current login or cancellation.
 
 Use the CLI picker to resume with the current login. It searches the current
 directory first, then the nearest parent with sessions within the repository.

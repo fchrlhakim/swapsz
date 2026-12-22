@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-from textual import events, on
+from textual import events, on, work
 from textual.app import ComposeResult, SuspendNotSupported
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
@@ -185,7 +185,7 @@ class AccountsScreen(Screen[None]):
         Binding("u", "activate", "Use"),
         Binding("d", "remove", "Delete"),
         Binding("r", "refresh", "Refresh"),
-        Binding("s", "sessions", "Codex sessions"),
+        Binding("s", "sessions", "Sessions"),
         Binding("1", "target('claude')", "Claude Code"),
         Binding("2", "target('codex')", "Codex"),
         Binding("3", "target('antigravity')", "Antigravity"),
@@ -204,7 +204,7 @@ class AccountsScreen(Screen[None]):
 
     @on(Button.Pressed, "#btn-sessions")
     def action_sessions(self) -> None:
-        self.app.push_screen(SessionsScreen(), lambda _: self._refresh())
+        self.app.push_screen(SessionsScreen(self._target()), lambda _: self._refresh())
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="acc-header"):
@@ -296,7 +296,7 @@ class AccountsScreen(Screen[None]):
         self.query_one("#btn-account-activate", Button).disabled = not self._records
         self.query_one("#btn-account-remove", Button).disabled = not self._records
 
-        self.query_one("#btn-sessions", Button).display = target == TARGET_CODEX
+        self.query_one("#btn-sessions", Button).display = target in (TARGET_CODEX, TARGET_CLAUDE)
         self.query_one("#acc-side", Vertical).border_title = TARGET_LABELS[target]
         note = {
             TARGET_CODEX: "Switching stops the shared daemon. Finish active work first.",
@@ -361,18 +361,20 @@ class AccountsScreen(Screen[None]):
         elif target == TARGET_ANTIGRAVITY:
             notice = "Your browser will open for Antigravity sign-in."
         else:
-            notice = (
-                "Claude Code will open. Type /login, sign in with the other account, "
-                "then exit (Ctrl-C twice or /exit)."
-            )
+            notice = "Your browser will open for Claude sign-in."
+
+        if target in (TARGET_ANTIGRAVITY, TARGET_CLAUDE):
+            # The helper only opens the browser and waits for its callback. Its
+            # output is captured, and the wait runs in a worker so the TUI stays
+            # responsive while the browser is open.
+            self._set_busy(target, True)
+            self._set_error("")
+            self.notify("Browser opened. Complete the sign-in there.", timeout=8)
+            self._browser_login(target, name)
+            return
 
         try:
-            if target == TARGET_ANTIGRAVITY:
-                # The helper only opens the browser and waits for the callback; its
-                # output is captured, so there is no reason to hand over the terminal.
-                self.notify("Browser opened. Complete the sign-in there.")
-                record = login_capture(target, name)
-            elif getattr(self.app, "is_headless", False):
+            if getattr(self.app, "is_headless", False):
                 record = login_capture(target, name)
             else:
                 with self.app.suspend():
@@ -384,13 +386,50 @@ class AccountsScreen(Screen[None]):
             self.notify("Suspending the TUI is not supported here.", severity="error")
             return
         except (AccountError, OSError) as exc:
-            self._set_error(f"Login failed: {exc}")
-            self.notify(f"Login failed: {exc}", severity="error")
+            self._login_failed(str(exc))
             return
 
+        self._login_succeeded(record)
+
+    def _set_busy(self, target: str, busy: bool) -> None:
+        for selector in (
+            "#btn-account-capture",
+            "#btn-account-login",
+            "#btn-account-activate",
+            "#btn-account-remove",
+        ):
+            self.query_one(selector, Button).disabled = busy
+        if busy:
+            self._set_error(f"Waiting for the {TARGET_LABELS[target]} sign-in in the browser…")
+
+    def _login_succeeded(self, record: AccountRecord) -> None:
+        if not self.is_mounted:
+            return
+        self._set_busy(record.target, False)
         self._set_error("")
         self._refresh()
-        self.notify(f"Saved {TARGET_LABELS[target]} account '{record.account_id}'.")
+        self.notify(
+            f"Saved {TARGET_LABELS[record.target]} account '{record.account_id}'."
+        )
+
+    def _login_failed(self, message: str) -> None:
+        if not self.is_mounted:
+            return
+        try:
+            self._set_busy(self._target(), False)
+        except Exception:
+            pass
+        self._set_error(f"Login failed: {message}")
+        self.notify(f"Login failed: {message}", severity="error")
+
+    @work(thread=True, exclusive=True, group="account-login")
+    def _browser_login(self, target: str, name: str) -> None:
+        try:
+            record = login_capture(target, name)
+        except (AccountError, OSError) as exc:
+            self.app.call_from_thread(self._login_failed, str(exc))
+            return
+        self.app.call_from_thread(self._login_succeeded, record)
 
     @on(Button.Pressed, "#btn-account-activate")
     def action_activate(self) -> None:

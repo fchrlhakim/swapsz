@@ -306,11 +306,12 @@ def login_capture(
     device_auth: bool = False,
     overwrite: bool = False,
 ) -> AccountRecord:
-    """Sign in to another account and save it, leaving the current login alone.
+    """Sign in to another account and save it.
 
     Codex runs `codex login` in a throwaway ``CODEX_HOME`` (file store), so the
-    active login is never signed out. Claude Code opens the CLI; sign in with
-    ``/login`` there and exit, then the new login is captured.
+    active login is never signed out. Claude Code runs its official browser
+    flow (``claude auth login``); the new login becomes current, and every
+    previously saved account stays untouched.
     """
     payload = _BACKENDS[validate_target(target)].login(device_auth=device_auth)
     return _store_payload(target, payload, label, account_id, overwrite=overwrite)

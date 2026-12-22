@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "swapsz"
-version = "0.1.2"
+version = "0.1.3"
 description = "Provider & account switcher for Claude Code, Codex and Antigravity"
 readme = "README.md"
 license = "MIT"

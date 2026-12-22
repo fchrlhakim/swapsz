@@ -1,4 +1,4 @@
-"""Search and resume Codex sessions without switching accounts implicitly."""
+"""Search and resume Claude Code / Codex sessions without implicit switches."""
 
 from __future__ import annotations
 
@@ -15,8 +15,20 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Input, Static
 
 from swapsz.accounts import activate_account, active_account
-from swapsz.identity import AccountError, TARGET_CODEX, UnsavedCurrentLogin
+from swapsz.identity import (
+    AccountError,
+    TARGET_CLAUDE,
+    TARGET_CODEX,
+    TARGET_LABELS,
+    UnsavedCurrentLogin,
+)
 from swapsz.ui.confirm import ConfirmUnsavedLoginModal
+from swapsz.claudecode.sessions import (
+    ClaudeSession,
+    list_claude_sessions,
+    resume_claude_session,
+)
+from swapsz.claudecode.sessions import project_sessions as project_claude_sessions
 from swapsz.codex.sessions import (
     CodexSession,
     SessionError,
@@ -54,7 +66,7 @@ class ResumeChoiceModal(ModalScreen[str | None]):
                 (
                     f"Session owner  [bold #F8FAFC]{escape(owner)}[/]\n"
                     f"Active login   [bold #38BDF8]{escape(self._current_label)}[/]\n\n"
-                    "Codex checks whether the selected login can resume this session."
+                    "The app checks whether the selected login can resume this session."
                 ),
                 markup=True,
             )
@@ -99,6 +111,7 @@ class SessionsScreen(Screen[None]):
         Binding("slash", "search", "Search"),
         Binding("ctrl+r", "refresh", "Refresh"),
         Binding("ctrl+f", "toggle_session_folders", "Scope"),
+        Binding("t", "toggle_target", "Target"),
     ]
 
     DEFAULT_CSS = """
@@ -116,10 +129,11 @@ class SessionsScreen(Screen[None]):
     #session-error { color: $error; height: auto; }
     """
 
-    def __init__(self) -> None:
+    def __init__(self, target: str = TARGET_CLAUDE) -> None:
         super().__init__()
-        self._available: list[CodexSession] = []
-        self._sessions: list[CodexSession] = []
+        self._target = target
+        self._available: list[CodexSession | ClaudeSession] = []
+        self._sessions: list[CodexSession | ClaudeSession] = []
         self._session_cwd = Path.cwd()
         self._all_session_folders = True
         self._login = ""
@@ -136,8 +150,12 @@ class SessionsScreen(Screen[None]):
             yield Button("Resume", id="btn-acc-session-resume", variant="primary", classes="chip", compact=True)
             yield Button("Switch & Resume", id="btn-acc-session-switch", classes="chip", compact=True)
             yield Button("This project", id="btn-acc-session-folders", classes="chip", compact=True)
+            yield Button("Codex", id="btn-acc-session-target", classes="chip", compact=True)
             yield Button("Back", id="session-back", classes="chip", compact=True)
-        yield Static("/ Search  ↑↓ Move  Enter Resume  Ctrl+F Scope  Ctrl+R Refresh  Esc Back", id="session-keys")
+        yield Static(
+            "/ Search  ↑↓ Move  Enter Resume  t Target  Ctrl+F Scope  Ctrl+R Refresh  Esc Back",
+            id="session-keys",
+        )
 
     def on_mount(self) -> None:
         self.query_one(DataTable).add_columns("Project", "Title", "Owner", "Updated")
@@ -159,18 +177,44 @@ class SessionsScreen(Screen[None]):
     def _set_error(self, message: str) -> None:
         self.query_one("#session-error", Static).update(message)
 
+    def _other_target(self) -> str:
+        return TARGET_CODEX if self._target == TARGET_CLAUDE else TARGET_CLAUDE
+
+    @on(Button.Pressed, "#btn-acc-session-target")
+    def action_toggle_target(self) -> None:
+        self._target = self._other_target()
+        self._set_error("")
+        self._refresh_sessions()
+
+    def _sync_target_button(self) -> None:
+        other = TARGET_LABELS.get(self._other_target(), self._other_target())
+        button = self.query_one("#btn-acc-session-target", Button)
+        button.label = other
+        button.tooltip = f"Show {other} sessions"
+
     def action_refresh(self) -> None:
         self._set_error("")
         self._refresh_sessions()
 
     def _refresh_sessions(self) -> None:
         try:
-            current = active_account(TARGET_CODEX)
+            current = active_account(self._target)
             self._login = current.label if current else "Current login"
-            self.query_one("#session-heading", Static).update(f"Codex Sessions    ·    {self._login}")
-            self._available = list_codex_sessions(limit=None)
-            if not self._all_session_folders:
-                self._available = project_sessions(self._available, self._session_cwd)
+            label = TARGET_LABELS.get(self._target, self._target)
+            self.query_one("#session-heading", Static).update(
+                f"{label} Sessions    ·    {self._login}"
+            )
+            self._sync_target_button()
+            if self._target == TARGET_CLAUDE:
+                self._available = list_claude_sessions(limit=None)
+                if not self._all_session_folders:
+                    self._available = project_claude_sessions(
+                        self._available, self._session_cwd
+                    )
+            else:
+                self._available = list_codex_sessions(limit=None)
+                if not self._all_session_folders:
+                    self._available = project_sessions(self._available, self._session_cwd)
         except (SessionError, AccountError, OSError) as exc:
             self._available = []
             self._set_error(str(exc))
@@ -197,7 +241,7 @@ class SessionsScreen(Screen[None]):
             if previous and previous.uuid == session.uuid:
                 selected_row = row
             when = datetime.fromtimestamp(session.updated_at).strftime("%m-%d %H:%M")
-            owner = session.owner_label or "Unsaved"
+            owner = session.owner_label or "Unknown"
             owner_text = Text(owner, style="#4ADE80" if session.owner_active else "#CBD5E1")
             if session.owner_active:
                 owner_text.append(" *", style="#4ADE80")
@@ -224,7 +268,8 @@ class SessionsScreen(Screen[None]):
                      else "No local sessions yet." if self._all_session_folders
                      else "No sessions in this project. Press Ctrl+F for all folders.")
         panel.border_subtitle = f"{len(self._sessions)} of {len(self._available)}"
-        panel.border_title = f"Codex sessions \u00b7 {scope}"
+        label = TARGET_LABELS.get(self._target, self._target)
+        panel.border_title = f"{label} sessions \u00b7 {scope}"
         self.query_one("#btn-acc-session-folders", Button).label = (
             "This project" if self._all_session_folders else "All folders"
         )
@@ -255,20 +300,26 @@ class SessionsScreen(Screen[None]):
             return self._sessions[row]
         return None
 
-    def _run_session(self, session: CodexSession) -> None:
+    def _run_session(self, session: CodexSession | ClaudeSession) -> None:
+        label = TARGET_LABELS.get(self._target, self._target)
         notice = (
             f"Resuming {session.uuid} in {session.cwd or '(unknown folder)'} "
-            f"as {self._login} (no daemon)."
+            f"as {self._login}."
+        )
+        resume = (
+            resume_claude_session
+            if self._target == TARGET_CLAUDE
+            else resume_codex_session
         )
         try:
             if getattr(self.app, "is_headless", False):
-                code = resume_codex_session(session)
+                code = resume(session)
             else:
                 with self.app.suspend():
                     print(notice)
-                    code = resume_codex_session(session)
+                    code = resume(session)
             if code:
-                raise SessionError(f"Codex exited with status {code}.")
+                raise SessionError(f"{label} exited with status {code}.")
         except (SessionError, OSError, SuspendNotSupported) as exc:
             self._set_error(f"Resume failed: {exc}")
             self.notify(f"Resume failed: {exc}", severity="error")
@@ -316,7 +367,7 @@ class SessionsScreen(Screen[None]):
     def _switch_to_owner(self, session, *, allow_unsaved: bool = False) -> None:
         try:
             activate_account(
-                TARGET_CODEX,
+                self._target,
                 session.owner_account_id,
                 allow_unsaved_current=allow_unsaved,
             )
@@ -327,7 +378,7 @@ class SessionsScreen(Screen[None]):
 
             self.app.push_screen(
                 ConfirmUnsavedLoginModal(
-                    TARGET_CODEX,
+                    self._target,
                     session.owner_account_id or "",
                     allow_capture=False,
                 ),

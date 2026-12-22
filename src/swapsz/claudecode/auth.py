@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 
 from pathlib import Path
@@ -102,17 +103,43 @@ def _claude_identity(oauth: dict[str, Any] | None, raw: str) -> str:
     return f"sha256:{_sha256(raw)}"
 
 
+def _error_line(output: str) -> str:
+    for line in output.splitlines():
+        text = line.strip()
+        if text.lower().startswith("error:"):
+            return re.sub(r"https?://\S+", "", text).strip()[:300]
+    return ""
+
+
 def login(*, device_auth: bool = False) -> _Payload:
+    """Sign in with the official browser flow (no interactive TUI/wizard)."""
     binary = _resolve_binary("claude")
     env = dict(os.environ)
     for name in OVERRIDE_ENV:
         env.pop(name, None)
     try:
-        subprocess.run([binary], env=env, check=False)
+        result = subprocess.run(
+            [binary, "auth", "login"],
+            env=env,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=300,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise AccountError(
+            "Timed out waiting for the Claude sign-in. Run the login again."
+        ) from exc
     except OSError as exc:
         raise AccountError(f"Could not run '{binary}': {exc}") from exc
-    payload = capture()
-    return payload
+    if result.returncode != 0:
+        detail = _error_line((result.stdout or "") + "\n" + (result.stderr or ""))
+        message = "Claude sign-in did not finish."
+        if detail:
+            message = f"{message} {detail}"
+        raise AccountError(message)
+    return capture()
 
 
 def capture() -> _Payload:

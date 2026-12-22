@@ -245,8 +245,8 @@ def _cmd_account(args: argparse.Namespace) -> int:
             )
         else:
             print(
-                "Claude Code will open. Type /login, sign in with the other account, "
-                "then exit; the new login is saved afterwards.",
+                "Your browser will open for Claude sign-in. Finish there; "
+                "the new login is saved afterwards.",
                 file=sys.stderr,
             )
         record = login_capture(

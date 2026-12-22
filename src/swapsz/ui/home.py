@@ -61,7 +61,7 @@ class HomeScreen(Screen[None]):
     BINDINGS = [
         Binding("p", "providers", "Providers"),
         Binding("a", "accounts", "Accounts"),
-        Binding("s", "sessions", "Codex sessions"),
+        Binding("s", "sessions", "Sessions"),
         Binding("escape", "back", "Back"),
     ]
 
@@ -149,7 +149,13 @@ class HomeScreen(Screen[None]):
         list_view.append(
             _ModeItem("accounts", "Accounts", summary.accounts)
         )
-        list_view.append(_ModeItem("sessions", "Codex Sessions", "Find a conversation by project, title or owner"))
+        list_view.append(
+            _ModeItem(
+                "sessions",
+                "Sessions",
+                "Find a Claude Code or Codex conversation by project, title or owner",
+            )
+        )
         list_view.index = highlighted if highlighted is not None else 0
 
     # -- lifecycle -------------------------------------------------------
