@@ -104,10 +104,14 @@ def _claude_identity(oauth: dict[str, Any] | None, raw: str) -> str:
 
 
 def _error_line(output: str) -> str:
-    for line in output.splitlines():
-        text = line.strip()
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    for text in lines:
         if text.lower().startswith("error:"):
             return re.sub(r"https?://\S+", "", text).strip()[:300]
+    for text in reversed(lines):
+        if text.startswith("Paste code") or "http" in text:
+            continue
+        return re.sub(r"https?://\S+", "", text).strip()[:300]
     return ""
 
 
@@ -129,7 +133,8 @@ def login(*, device_auth: bool = False) -> _Payload:
         )
     except subprocess.TimeoutExpired as exc:
         raise AccountError(
-            "Timed out waiting for the Claude sign-in. Run the login again."
+            "Timed out waiting for the Claude sign-in. Run the login again, or "
+            "run `claude auth login` in a terminal if the browser did not open."
         ) from exc
     except OSError as exc:
         raise AccountError(f"Could not run '{binary}': {exc}") from exc
@@ -138,6 +143,11 @@ def login(*, device_auth: bool = False) -> _Payload:
         message = "Claude sign-in did not finish."
         if detail:
             message = f"{message} {detail}"
+        else:
+            message = (
+                f"{message} If the browser did not open, run "
+                "`claude auth login` in a terminal."
+            )
         raise AccountError(message)
     return capture()
 
